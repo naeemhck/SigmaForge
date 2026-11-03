@@ -39,7 +39,7 @@ async def upload_report(file: UploadFile = File(...)):
             raise HTTPException(400, f"Could not extract PDF text: {exc}") from exc
         iocs = extract_iocs(extracted.sentences)
         techniques = map_techniques(extracted.sentences)
-        rules = synthesise_ioc_rules(iocs)
+        rules = synthesise_ioc_rules(iocs, techniques=techniques)
         conn = connect(DB_PATH)
         report_id = save_report(conn, file.filename, extracted, iocs, techniques, rules)
         conn.close()

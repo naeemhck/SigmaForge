@@ -41,7 +41,27 @@ def test_full_pipeline(tmp_path):
     ids = {t.technique_id for t in techniques}
     assert "T1059.001" in ids  # PowerShell
     assert "T1547.001" in ids  # Run key persistence
-    rules = synthesise_ioc_rules(iocs)
+    rules = synthesise_ioc_rules(iocs, techniques=techniques)
     assert rules and all("detection" in r and "logsource" in r for r in rules)
     # IOCs below threshold are excluded from generation
     assert all(r for r in rules)
+
+def test_group1_fixes(tmp_path):
+    """Stable IDs, cross-type dedup, same-sentence technique tags."""
+    extracted = extract_text(_make_pdf(tmp_path))
+    iocs = extract_iocs(extracted.sentences)
+    techniques = map_techniques(extracted.sentences)
+    rules_a = synthesise_ioc_rules(iocs, techniques=techniques)
+    rules_b = synthesise_ioc_rules(iocs, techniques=techniques)
+    # Stable IDs: identical across calls (unlike hash()-based IDs).
+    assert [r["id"] for r in rules_a] == [r["id"] for r in rules_b]
+    # Cross-type dedup: payload.exe covered by the filepath rule, not a
+    # second rule of its own.
+    titles = [r["title"] for r in rules_a]
+    assert sum("executable:" in t for t in titles) == 0
+    assert any("filepath:" in t for t in titles)
+    # Same-sentence tagging: the domain IOC shares a sentence with the
+    # Web Protocols mapping, so its rule carries that tag; rules with
+    # no same-sentence technique are not blanket-tagged.
+    domain_rules = [r for r in rules_a if "domain:" in r["title"]]
+    assert domain_rules and "attack.T1071.001" in domain_rules[0]["tags"]
