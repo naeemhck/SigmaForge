@@ -1,92 +1,58 @@
-"""IOC-based Sigma synthesis — a 30% placeholder, NOT Module 4.
-
-Module 4 (Behavioural Fact Model + field-selection / generalisation
-algorithm, BO-4) is intentionally out of this milestone. What this file
-does is the smallest honest end-to-end step: turn a high-confidence IOC
-into a syntactically valid Sigma rule for Sysmon Event 1 / 3 / 13, so
-the pipeline can be exercised and reviewed. Behavioural rules must come
-from Module 4 later; do not present these IOC rules as behavioural
-detection.
-"""
+"""Draft Sigma selectors for IOCs that have a supported Windows event field."""
 from __future__ import annotations
 
 import uuid
 from pathlib import PureWindowsPath
 
-import yaml
-
 from .attack import TechniqueMapping
 from .ioc import IOC
 
 _LOG_SOURCE = {
-    "ipv4": ("network_connection", "Image|endswith", "DestinationIp"),
-    "domain": ("network_connection", "Image|endswith", "DestinationHostname"),
-    "url": ("network_connection", "Image|endswith", "DestinationHostname"),
-    "sha256": ("process_creation", "Image|endswith", "Hashes|contains"),
-    "md5": ("process_creation", "Image|endswith", "Hashes|contains"),
-    "registry": ("registry_event", "Image|endswith", "TargetObject"),
-    "filepath": ("process_creation", "Image|endswith", "Image"),
-    "executable": ("process_creation", "Image|endswith", "Image"),
+    "ipv4": ("network_connection", "DestinationIp"),
+    "domain": ("dns_query", "QueryName"),
+    "sha256": ("process_creation", "Hashes|contains"),
+    "md5": ("process_creation", "Hashes|contains"),
+    "registry": ("registry_event", "TargetObject"),
+    "filepath": ("process_creation", "Image"),
+    "executable": ("process_creation", "Image|endswith"),
 }
 
+
 def ioc_to_sigma(ioc: IOC, technique_ids: list[str] | None = None) -> dict:
-    category, _field_hint, selection_field = _LOG_SOURCE.get(
-        ioc.type, ("process_creation", "", "Image|endswith"))
-    # Stable across restarts: UUID5 over type+value, not Python's hash(),
-    # which is randomised per process and would break Detection-as-Code
-    # reproducibility (Module 7).
-    rule_id = str(uuid.uuid5(uuid.NAMESPACE_OID, f"sigmaforge:{ioc.type}:{ioc.value}"))
-    rule = {
-        "title": f"SigmaForge IOC — {ioc.type}: {ioc.value[:60]}",
-        "id": rule_id,
+    category, field = _LOG_SOURCE[ioc.type]
+    value = ioc.value.replace("*", r"\*").replace("?", r"\?")
+    if ioc.type == "executable":
+        value = "\\" + value
+    if ioc.type in {"md5", "sha256"}:
+        value = ioc.type.upper() + "=" + value
+    return {
+        "title": f"SigmaForge IOC - {ioc.type}: {ioc.value[:60]}",
+        "id": str(uuid.uuid5(uuid.NAMESPACE_OID, f"sigmaforge:{ioc.type}:{ioc.value}")),
         "status": "experimental",
-        "description": f"IOC-based rule synthesised from CTI (confidence {ioc.confidence}). "
-                       "IOC rules are a correctness smoke test, not a behavioural detection claim.",
+        "description": f"Draft selector for an extracted {ioc.type} indicator (confidence {ioc.confidence}).",
         "author": "SigmaForge",
         "logsource": {"category": category, "product": "windows"},
-        "detection": {
-            "selection": {selection_field: ioc.value},
-            "condition": "selection",
-        },
+        "detection": {"selection": {field: value}, "condition": "selection"},
         "level": "medium",
-        "tags": [f"attack.{t}" for t in (technique_ids or [])],
+        "tags": sorted({f"attack.{identifier.lower()}" for identifier in technique_ids or []}),
         "falsepositives": ["Unknown"],
     }
-    # YAML round-trip validates serialisability; sigma-cli validation
-    # (M5-FE-1) is a later milestone.
-    yaml.safe_load(yaml.safe_dump(rule))
-    return rule
 
-def _dedupe_cross_type(iocs: list[IOC]) -> list[IOC]:
-    """Drop an executable IOC already covered by a filepath IOC.
-
-    E.g. filepath ``C:\\Users\\Public\\payload.exe`` and executable
-    ``payload.exe`` previously produced two rules for one artefact.
-    The filepath rule is kept; the bare-name rule is dropped.
-    """
-    file_basenames = {
-        PureWindowsPath(i.value).name.lower()
-        for i in iocs if i.type == "filepath"
-    }
-    return [
-        i for i in iocs
-        if not (i.type == "executable" and i.value.lower() in file_basenames)
-    ]
 
 def synthesise_ioc_rules(iocs: list[IOC], threshold: float = 0.5,
                          techniques: list[TechniqueMapping] | None = None) -> list[dict]:
-    # Technique tags only where provenance exists: a technique mapped
-    # from the same sentence as the IOC. Rules with no same-sentence
-    # technique keep empty tags rather than being tagged with every
-    # technique in the report.
-    by_sentence: dict[str, list[str]] = {}
-    for tech in techniques or []:
-        # IOC.context is truncated to 300 chars, so key on the same slice.
-        by_sentence.setdefault(tech.source_sentence[:300], []).append(tech.technique_id)
+    eligible = [item for item in iocs if item.confidence >= threshold and item.type in _LOG_SOURCE]
+    basenames = {PureWindowsPath(item.value).name.casefold() for item in eligible if item.type == "filepath"}
+    by_sentence: dict[tuple[str, int | None], set[str]] = {}
+    for mapping in techniques or []:
+        if mapping.method != "explicit_id_unverified":
+            by_sentence.setdefault((mapping.source_sentence, mapping.page), set()).add(mapping.technique_id)
     rules = []
-    for ioc in _dedupe_cross_type(iocs):
-        if ioc.confidence < threshold:
+    for item in eligible:
+        if item.type == "executable" and item.value.casefold() in basenames:
             continue
-        tags = by_sentence.get(ioc.context, [])
-        rules.append(ioc_to_sigma(ioc, technique_ids=tags))
+        sources = {(entry.context, entry.page) for entry in item.evidence} or {(item.context, None)}
+        tags = sorted({tag for source in sources for tag in by_sentence.get(source, set())})
+        rules.append(ioc_to_sigma(item, technique_ids=tags))
     return rules
+

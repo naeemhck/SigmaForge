@@ -1,75 +1,83 @@
-"""FastAPI entry point — Module 6 skeleton (dashboard API only at 30%).
-
-POST /reports/upload  -> run Modules 1-3 + IOC Sigma synthesis, store in SQLite
-GET  /reports/{id}    -> report + IOCs + techniques + rules
-GET  /health          -> liveness
-Run:  .venv/bin/uvicorn app.main:app --reload   (from sigmaforge/)
-"""
+"""Run locally with python -m uvicorn app.main:app."""
 from __future__ import annotations
 
-import tempfile
+import os
+from contextlib import closing
+from datetime import date
 from pathlib import Path
+from urllib.parse import urlsplit
 
-import yaml
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
-from .attack import map_techniques
-from .db import connect, save_report
-from .ingestion import extract_text
-from .ioc import extract_iocs
-from .synthesis import synthesise_ioc_rules
+from .db import connect, list_reports, read_report
+from .ingestion import InvalidReport
+from .pipeline import IOC_THRESHOLD, process_report
+from .uploads import read_upload
 
-DB_PATH = Path(__file__).resolve().parent.parent / "data" / "sigmaforge.db"
-app = FastAPI(title="SigmaForge (30% milestone)")
+_ROOT = Path(__file__).resolve().parent
+DB_PATH = Path(os.getenv("SIGMAFORGE_DB", str(_ROOT.parent / "data" / "sigmaforge.db")))
+app = FastAPI(title="SigmaForge", version="0.3.0")
+app.mount("/assets", StaticFiles(directory=_ROOT / "static"), name="assets")
+
+
+@app.get("/", include_in_schema=False)
+def dashboard():
+    return FileResponse(_ROOT / "static" / "index.html", headers={
+        "Content-Security-Policy": "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+        "X-Content-Type-Options": "nosniff",
+    })
+
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "milestone": "30% — Modules 1-3 + IOC Sigma stub"}
+    return {"status": "ok", "version": app.version, "ioc_threshold": IOC_THRESHOLD}
 
-@app.post("/reports/upload")
-async def upload_report(file: UploadFile = File(...)):
-    if not file.filename or not file.filename.lower().endswith(".pdf"):
-        raise HTTPException(400, "Only PDF reports are accepted (LI-1).")
-    with tempfile.TemporaryDirectory() as tmp:
-        pdf = Path(tmp) / file.filename
-        pdf.write_bytes(await file.read())
+
+@app.get("/reports")
+def reports():
+    with closing(connect(DB_PATH)) as conn:
+        return list_reports(conn)
+
+
+@app.post("/reports/upload", openapi_extra={"requestBody": {"required": True, "content": {
+    "multipart/form-data": {"schema": {"type": "object", "required": ["file"], "properties": {
+        "file": {"type": "string", "format": "binary"}, "source_url": {"type": "string"},
+        "publication_date": {"type": "string", "format": "date"}, "threat_actor": {"type": "string"},
+    }}}, "application/pdf": {"schema": {"type": "string", "format": "binary"}},
+}}})
+async def upload_report(request: Request):
+    name, contents, metadata = await read_upload(request)
+    source_url = metadata.get("source_url") or None
+    publication_date = None
+    if metadata.get("publication_date"):
         try:
-            extracted = extract_text(pdf)
-        except Exception as exc:  # corrupt / invalid PDF (UC-1, 2.E1)
-            raise HTTPException(400, f"Could not extract PDF text: {exc}") from exc
-        iocs = extract_iocs(extracted.sentences)
-        techniques = map_techniques(extracted.sentences)
-        rules = synthesise_ioc_rules(iocs, techniques=techniques)
-        conn = connect(DB_PATH)
-        report_id = save_report(conn, file.filename, extracted, iocs, techniques, rules)
-        conn.close()
-    return {
-        "report_id": report_id,
-        "sha256": extracted.sha256,
-        "pages": extracted.page_count,
-        "ioc_count": len(iocs),
-        "technique_count": len(techniques),
-        "rule_count": len(rules),
-    }
+            publication_date = date.fromisoformat(metadata["publication_date"])
+        except ValueError as exc:
+            raise HTTPException(422, "Publication date must use YYYY-MM-DD.") from exc
+    if source_url:
+        try:
+            source = urlsplit(source_url)
+            if source.scheme not in ("http", "https") or not source.hostname or source.username or source.password:
+                raise ValueError
+        except ValueError as exc:
+            raise HTTPException(422, "Source URL must be an HTTP or HTTPS URL without credentials.") from exc
+    if publication_date and publication_date > date.today():
+        raise HTTPException(422, "Publication date cannot be in the future.")
+    try:
+        return await run_in_threadpool(process_report, DB_PATH, name, contents, source_url=source_url,
+                                      publication_date=publication_date, threat_actor=metadata.get("threat_actor") or None)
+    except InvalidReport as exc:
+        raise HTTPException(400, str(exc)) from exc
+
 
 @app.get("/reports/{report_id}")
 def get_report(report_id: int):
-    conn = connect(DB_PATH)
-    row = conn.execute("SELECT * FROM reports WHERE id=?", (report_id,)).fetchone()
-    if not row:
-        conn.close()
-        raise HTTPException(404, "Report not found")
-    data = {
-        "id": row[0], "filename": row[1], "sha256": row[2],
-        "pages": row[3], "status": row[5],
-        "iocs": [dict(zip(("type", "value", "confidence"), r))
-                 for r in conn.execute(
-                     "SELECT type, value, confidence FROM iocs WHERE report_id=? ORDER BY confidence DESC", (report_id,))],
-        "techniques": [dict(zip(("technique_id", "technique_name", "confidence", "method"), r))
-                       for r in conn.execute(
-                           "SELECT technique_id, technique_name, confidence, method FROM techniques WHERE report_id=?", (report_id,))],
-        "rules": [yaml.safe_load(r[0]) for r in conn.execute(
-            "SELECT rule_yaml FROM rules WHERE report_id=?", (report_id,))],
-    }
-    conn.close()
-    return data
+    with closing(connect(DB_PATH)) as conn:
+        report = read_report(conn, report_id)
+    if report is None:
+        raise HTTPException(404, "Report not found.")
+    return report
+

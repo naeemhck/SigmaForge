@@ -1,4 +1,6 @@
-.venv/
 __pycache__/
-*.pyc
-data/*.db
+.venv/
+.pytest_cache/
+data/
+*.py[cod]
+

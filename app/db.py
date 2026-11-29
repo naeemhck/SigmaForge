@@ -1,60 +1,149 @@
-"""SQLite persistence (FR-4, FR-7, FR-12). Stdlib sqlite3 only, so the
-30% milestone runs without a database server. Tables mirror the SRS
-conceptual model at ingestion/evidence level: reports, IOCs, mappings,
-generated rules."""
+"""SQLite persistence with a migration from the uploaded repository schema."""
 from __future__ import annotations
 
 import json
 import sqlite3
 from pathlib import Path
 
-SCHEMA = """
+_SCHEMA = """
 CREATE TABLE IF NOT EXISTS reports (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  filename TEXT, sha256 TEXT, page_count INTEGER,
-  text_length INTEGER, status TEXT
+  filename TEXT, sha256 TEXT, page_count INTEGER, text_length INTEGER, status TEXT
 );
 CREATE TABLE IF NOT EXISTS iocs (
-  id INTEGER PRIMARY KEY AUTOINCREMENT, report_id INTEGER,
+  id INTEGER PRIMARY KEY AUTOINCREMENT, report_id INTEGER REFERENCES reports(id),
   type TEXT, value TEXT, confidence REAL, context TEXT,
   UNIQUE(report_id, type, value)
 );
 CREATE TABLE IF NOT EXISTS techniques (
-  id INTEGER PRIMARY KEY AUTOINCREMENT, report_id INTEGER,
+  id INTEGER PRIMARY KEY AUTOINCREMENT, report_id INTEGER REFERENCES reports(id),
   technique_id TEXT, technique_name TEXT, confidence REAL,
   method TEXT, source_sentence TEXT
 );
 CREATE TABLE IF NOT EXISTS rules (
-  id INTEGER PRIMARY KEY AUTOINCREMENT, report_id INTEGER,
+  id INTEGER PRIMARY KEY AUTOINCREMENT, report_id INTEGER REFERENCES reports(id),
   title TEXT, rule_yaml TEXT, rule_class TEXT
 );
+CREATE TABLE IF NOT EXISTS canonical_iocs (
+  id INTEGER PRIMARY KEY, type TEXT NOT NULL, value TEXT NOT NULL,
+  UNIQUE(type, value)
+);
+CREATE TABLE IF NOT EXISTS ioc_evidence (
+  id INTEGER PRIMARY KEY,
+  indicator_id INTEGER NOT NULL REFERENCES canonical_iocs(id),
+  report_id INTEGER NOT NULL REFERENCES reports(id),
+  original TEXT NOT NULL, context TEXT NOT NULL, confidence REAL NOT NULL,
+  page INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_evidence_report_indicator ON ioc_evidence(report_id, indicator_id);
+CREATE INDEX IF NOT EXISTS ix_technique_report ON techniques(report_id);
+CREATE INDEX IF NOT EXISTS ix_rule_report ON rules(report_id);
 """
+_REPORT_COLUMNS = {
+    "extracted_text": "TEXT",
+    "paragraphs_json": "TEXT",
+    "source_url": "TEXT",
+    "publication_date": "TEXT",
+    "threat_actor": "TEXT",
+}
+
 
 def connect(db_path: Path) -> sqlite3.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(db_path)
-    conn.executescript(SCHEMA)
-    return conn
+    conn = sqlite3.connect(db_path, timeout=10)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("PRAGMA foreign_keys = ON")
+        if conn.execute("PRAGMA user_version").fetchone()[0] < 1:
+            conn.executescript(_SCHEMA)
+            with conn:
+                conn.execute("BEGIN IMMEDIATE")
+                columns = {row["name"] for row in conn.execute("PRAGMA table_info(reports)")}
+                for name, kind in _REPORT_COLUMNS.items():
+                    if name not in columns:
+                        conn.execute(f"ALTER TABLE reports ADD COLUMN {name} {kind}")
+                if "source_page" not in {row["name"] for row in conn.execute("PRAGMA table_info(techniques)")}:
+                    conn.execute("ALTER TABLE techniques ADD COLUMN source_page INTEGER")
+                conn.execute("INSERT OR IGNORE INTO canonical_iocs(type,value) SELECT type,value FROM iocs")
+                conn.execute("""INSERT INTO ioc_evidence(indicator_id,report_id,original,context,confidence,page)
+                                SELECT c.id,i.report_id,i.value,coalesce(i.context,''),i.confidence,NULL
+                                FROM iocs i JOIN canonical_iocs c ON c.type=i.type AND c.value=i.value
+                                WHERE NOT EXISTS (SELECT 1 FROM ioc_evidence e WHERE e.report_id=i.report_id AND e.indicator_id=c.id)""")
+                conn.execute("PRAGMA user_version = 1")
+        return conn
+    except Exception:
+        conn.close()
+        raise
 
-def save_report(conn, filename, extracted, iocs, techniques, rules) -> int:
-    cur = conn.execute(
-        "INSERT INTO reports (filename, sha256, page_count, text_length, status)"
-        " VALUES (?,?,?,?,?)",
-        (filename, extracted.sha256, extracted.page_count, len(extracted.text), "processed"))
-    report_id = cur.lastrowid
-    for i in iocs:
-        conn.execute(
-            "INSERT OR IGNORE INTO iocs (report_id, type, value, confidence, context)"
-            " VALUES (?,?,?,?,?)", (report_id, i.type, i.value, i.confidence, i.context))
-    for t in techniques:
-        conn.execute(
-            "INSERT INTO techniques (report_id, technique_id, technique_name, confidence, method, source_sentence)"
-            " VALUES (?,?,?,?,?,?)",
-            (report_id, t.technique_id, t.technique_name, t.confidence, t.method, t.source_sentence))
-    for r in rules:
-        import yaml
-        conn.execute(
-            "INSERT INTO rules (report_id, title, rule_yaml, rule_class) VALUES (?,?,?,?)",
-            (report_id, r["title"], yaml.safe_dump(r, sort_keys=False), "ioc_based"))
-    conn.commit()
+
+def save_report(conn, filename, extracted, iocs, techniques, rules, *, source_url=None,
+                publication_date=None, threat_actor=None) -> int:
+    import yaml
+
+    with conn:
+        report_id = conn.execute(
+            """INSERT INTO reports(filename,sha256,page_count,text_length,status,extracted_text,
+                                   paragraphs_json,source_url,publication_date,threat_actor)
+               VALUES(?,?,?,?,'processed',?,?,?,?,?)""",
+            (filename, extracted.sha256, extracted.page_count, len(extracted.text), extracted.text,
+             json.dumps(extracted.paragraphs, ensure_ascii=False), source_url, publication_date, threat_actor),
+        ).lastrowid
+        for indicator in iocs:
+            conn.execute("INSERT OR IGNORE INTO canonical_iocs(type,value) VALUES(?,?)",
+                         (indicator.type, indicator.value))
+            indicator_id = conn.execute("SELECT id FROM canonical_iocs WHERE type=? AND value=?",
+                                        (indicator.type, indicator.value)).fetchone()[0]
+            conn.execute("INSERT INTO iocs(report_id,type,value,confidence,context) VALUES(?,?,?,?,?)",
+                         (report_id, indicator.type, indicator.value, indicator.confidence, indicator.context))
+            conn.executemany("""INSERT INTO ioc_evidence(indicator_id,report_id,original,context,confidence,page)
+                                VALUES(?,?,?,?,?,?)""",
+                             [(indicator_id, report_id, item.original, item.context, item.confidence, item.page)
+                              for item in indicator.evidence])
+        conn.executemany("""INSERT INTO techniques(report_id,technique_id,technique_name,confidence,method,source_sentence,source_page)
+                            VALUES(?,?,?,?,?,?,?)""",
+                         [(report_id,t.technique_id,t.technique_name,t.confidence,t.method,t.source_sentence,t.page)
+                          for t in techniques])
+        conn.executemany("INSERT INTO rules(report_id,title,rule_yaml,rule_class) VALUES(?,?,?,'ioc_based')",
+                         [(report_id, rule["title"], yaml.safe_dump(rule, sort_keys=False)) for rule in rules])
     return report_id
+
+
+def list_reports(conn, limit=50):
+    return [dict(row) for row in conn.execute(
+        "SELECT id,filename,sha256,page_count AS pages,status FROM reports ORDER BY id DESC LIMIT ?", (limit,))]
+
+
+def read_report(conn, report_id):
+    import yaml
+
+    row = conn.execute("SELECT * FROM reports WHERE id=?", (report_id,)).fetchone()
+    if row is None:
+        return None
+    evidence = {}
+    for item in conn.execute("""SELECT e.indicator_id,e.original,e.context,e.confidence,e.page
+                                FROM ioc_evidence e WHERE e.report_id=? ORDER BY e.id""", (report_id,)):
+        detail = dict(item)
+        evidence.setdefault(detail.pop("indicator_id"), []).append(detail)
+    iocs = []
+    for item in conn.execute("""SELECT c.id,i.type,i.value,i.confidence,i.context,
+                                  (SELECT count(*) FROM ioc_evidence e WHERE e.indicator_id=c.id) AS occurrence_count,
+                                  (SELECT count(DISTINCT report_id) FROM ioc_evidence e WHERE e.indicator_id=c.id) AS report_count
+                                FROM iocs i JOIN canonical_iocs c ON c.type=i.type AND c.value=i.value
+                                WHERE i.report_id=? ORDER BY i.type,i.confidence DESC,i.value""", (report_id,)):
+        ioc = dict(item)
+        ioc["evidence"] = evidence.get(ioc["id"], [])
+        iocs.append(ioc)
+    return {
+        "id": row["id"], "filename": row["filename"], "sha256": row["sha256"],
+        "pages": row["page_count"], "status": row["status"], "text": row["extracted_text"],
+        "paragraphs": json.loads(row["paragraphs_json"] or "[]"),
+        "metadata": {"source_url": row["source_url"], "publication_date": row["publication_date"],
+                     "threat_actor": row["threat_actor"]},
+        "iocs": iocs,
+        "techniques": [dict(t) for t in conn.execute(
+            """SELECT technique_id,technique_name,confidence,method,source_sentence,source_page
+               FROM techniques WHERE report_id=? ORDER BY confidence DESC,technique_id""", (report_id,))],
+        "rules": [yaml.safe_load(t[0]) for t in conn.execute(
+            "SELECT rule_yaml FROM rules WHERE report_id=? ORDER BY id", (report_id,))],
+    }
+

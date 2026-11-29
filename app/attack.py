@@ -1,24 +1,13 @@
-"""Module 3 — TTP Extraction and ATT&CK Mapping (FR-8 to FR-12, BO-3).
-
-30% milestone: a frozen keyword-to-technique dictionary plus explicit
-technique-ID extraction (FR-10 in the SRS numbering used here: explicit
-IDs at maximum confidence). The dictionary is built only from ATT&CK
-technique names/descriptions/procedure examples, as the Scope requires.
-
-Semantic similarity (sentence-transformers, all-MiniLM-L6-v2) is behind
-the ``semantic_similarity`` hook: when that library + model are present
-it is used and its score is combined with the dictionary score;
-otherwise mapping falls back to the dictionary alone and the method is
-recorded honestly as ``dictionary`` — never silently claimed as semantic.
-The full Red Canary 2025 thirty-technique list must be frozen before
-the evaluation threshold sweep (M3-FE-4); the technique table below is
-the initial, documented subset to be completed during annotation, not
-a claim to be the final frozen list.
-"""
+"""ATT&CK candidates from explicit IDs and a small development dictionary."""
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+
+from .catalog import load_catalog
 
 @dataclass
 class TechniqueMapping:
@@ -27,6 +16,7 @@ class TechniqueMapping:
     confidence: float
     method: str
     source_sentence: str
+    page: int | None = None
 
 # technique_id -> (name, keywords)
 TECHNIQUES: dict[str, tuple[str, tuple[str, ...]]] = {
@@ -51,39 +41,64 @@ TECHNIQUES: dict[str, tuple[str, tuple[str, ...]]] = {
     "T1204.002": ("Malicious File", ("malicious file", "user execution", "opened the attachment")),
     "T1566.001": ("Spearphishing Attachment", ("phishing", "spearphishing", "attachment")),
 }
-_EXPLICIT_ID = re.compile(r"\bT\d{4}(?:\.\d{3})?\b")
+_EXPLICIT_ID = re.compile(r"\bT\d{4}(?:\.\d{3})?\b(?!\.\d)", re.I)
+
+
+@lru_cache(maxsize=1)
+def _dictionary_patterns():
+    return {
+        tid: [re.compile(r"(?<!\w)" + re.escape(kw.strip()) + ("" if kw in {"obfuscat", "deobfuscat", "run\\"} else r"(?!\w)"), re.I)
+              for kw in keywords]
+        for tid, (_, keywords) in TECHNIQUES.items()
+    }
+
+
+@lru_cache(maxsize=1)
+def _semantic_model(path: str):
+    from sentence_transformers import SentenceTransformer
+
+    return SentenceTransformer(path, local_files_only=True)
 
 def semantic_similarity(sentence: str, technique_name: str) -> float | None:
     """Return a semantic score, or None if sentence-transformers is absent.
 
     Kept intentionally separate so the caller can record the method used.
     """
+    path = os.getenv("SIGMAFORGE_MODEL_PATH")
+    if not path:
+        return None
     try:
-        from sentence_transformers import SentenceTransformer, util  # type: ignore
+        from sentence_transformers import util
     except ImportError:
         return None
-    # Model is loaded lazily and cached on the function object.
-    model = getattr(semantic_similarity, "_model", None)
-    if model is None:
-        model = SentenceTransformer("all-MiniLM-L6-v2")
-        semantic_similarity._model = model
+    model = _semantic_model(path)
     emb = model.encode([sentence, technique_name], convert_to_tensor=True)
     return float(util.cos_sim(emb[0], emb[1]).item())
 
-def map_techniques(sentences: list[str], threshold: float = 0.5) -> list[TechniqueMapping]:
+def map_techniques(sentences: list[str], threshold: float = 0.5, *,
+                   sentence_pages: list[int] | None = None) -> list[TechniqueMapping]:
     out: list[TechniqueMapping] = []
-    seen: set[tuple[str, str]] = set()
-    for sentence in sentences:
-        low = sentence.lower()
+    seen = set()
+    pages = sentence_pages if sentence_pages is not None else [None] * len(sentences)
+    patterns = _dictionary_patterns()
+    catalog_path = os.getenv("SIGMAFORGE_ATTACK_STIX")
+    catalog = load_catalog(Path(catalog_path).resolve()) if catalog_path else None
+    for sentence, page in zip(sentences, pages, strict=True):
         for match in _EXPLICIT_ID.finditer(sentence):
-            tid = match.group(0)
-            name = TECHNIQUES.get(tid, (tid, ()))[0]
-            key = (tid, sentence[:80])
+            tid = match.group(0).upper()
+            known = tid in catalog if catalog is not None else tid in TECHNIQUES
+            name = catalog[tid].name if known and catalog is not None else TECHNIQUES.get(tid, (tid, ()))[0]
+            key = (tid, sentence, page)
             if key not in seen:
                 seen.add(key)
-                out.append(TechniqueMapping(tid, name, 1.0, "explicit_id", sentence.strip()))
-        for tid, (name, keywords) in TECHNIQUES.items():
-            hits = sum(1 for kw in keywords if kw in low)
+                method = "explicit_id" if known else "explicit_id_unverified"
+                out.append(TechniqueMapping(tid, name, 1.0 if known else 0.0, method, sentence.strip(), page))
+        for tid, (name, _) in TECHNIQUES.items():
+            if catalog is not None:
+                if tid not in catalog:
+                    continue
+                name = catalog[tid].name
+            hits = sum(1 for pattern in patterns[tid] if pattern.search(sentence))
             if not hits:
                 continue
             confidence = round(min(0.95, 0.55 + 0.15 * (hits - 1)), 2)
@@ -93,8 +108,8 @@ def map_techniques(sentences: list[str], threshold: float = 0.5) -> list[Techniq
                 confidence = round(max(confidence, sem), 2)
             if confidence < threshold:
                 continue
-            key = (tid, sentence[:80])
+            key = (tid, sentence, page)
             if key not in seen:
                 seen.add(key)
-                out.append(TechniqueMapping(tid, name, confidence, method, sentence.strip()))
+                out.append(TechniqueMapping(tid, name, confidence, method, sentence.strip(), page))
     return sorted(out, key=lambda m: (-m.confidence, m.technique_id))

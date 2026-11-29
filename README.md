@@ -1,70 +1,57 @@
-# SigmaForge — 30% Milestone
+# SigmaForge
 
-Automated CTI-to-SIEM Detection Rule Synthesis and Validation.
-Source spec: `SigmaForge_Scope_v1.0.docx` and `SigmaForge_SRS_v1.4.docx`
-(COMATS University Islamabad, BSc Cybersecurity FYP).
+SigmaForge turns a text-based cyber threat intelligence (CTI) PDF into reviewable indicators, ATT&CK candidates, and experimental Sigma rules. This delivery is the implementation package for the **30% milestone**. The [milestone report](docs/SigmaForge_Implementation_Report.md) lists verified, partial and deferred SRS requirements.
 
-## What this 30% is
+## Start on Windows
 
-This is the first third of the build, following the SRS schedule order:
-Modules 1–3, plus the FastAPI/SQLite plumbing so the pipeline actually runs
-end-to-end. It is **not** the full project.
+Open PowerShell in the extracted project folder. Python 3.11 or newer is required. Python 3.13.14 was used for verification.
 
-Done here:
-
-- **Module 1 — Ingestion (FR-1–FR-4, BO-1):** PDF upload, SHA-256,
-  PyMuPDF layout-aware text extraction, header/footer/TOC cleaning,
-  sentence + paragraph segmentation, SQLite storage.
-- **Module 2 — IOC extraction (FR-5–FR-7, BO-2):** IPv4, domains/URLs,
-  SHA-256/MD5, HKLM/HKCU registry keys, Windows file paths and
-  executables. Defanging normalisation (`hxxp`, `[.]`, `[:]`, `[dot]`),
-  per-IOC confidence, threshold filtering, deduplication with provenance.
-- **Module 3 — ATT&CK mapping (FR-8–FR-12, BO-3):** frozen keyword
-  dictionary + explicit technique-ID extraction at confidence 1.0.
-  A `sentence-transformers` hook is in `app/attack.py`: if that library
-  and `all-MiniLM-L6-v2` are installed it is used and recorded as
-  `dictionary+semantic`; otherwise the method is honestly recorded as
-  `dictionary`. The full Red Canary 2025 thirty-technique list and the
-  development-set threshold sweep (M3-FE-4) are still to be frozen
-  during annotation — the technique table here is an initial subset.
-- **Pipeline skeleton (Module 6 API only):** `POST /reports/upload`
-  runs Modules 1–3 and stores IOCs, techniques and rules;
-  `GET /reports/{id}` returns them. No Next.js dashboard yet.
-- **IOC Sigma stub (not Module 4):** high-confidence IOCs become
-  syntactically serialisable Sigma rules for Sysmon Event 1/3/13, so
-  the pipeline can be reviewed. These are a correctness smoke test,
-  not behavioural detection.
-
-Explicitly **not** done yet:
-
-- Module 4 — Behavioural Fact Model + field-selection / generalisation
-  algorithm (the core contribution, BO-4)
-- Module 5 — sigma-cli validation, pySigma Wazuh converter, Atomic Red
-  Team / synthetic-telemetry validation, benign-workload FPR
-- Module 6 — Next.js dashboard, heatmap, review controls, export
-- Module 7 — quality scoring, SigmaHQ deduplication, Git Detection-as-Code
-- Module 8 — deployment gate, Wazuh deployment, guarded tuning agent (Ollama)
-
-## Run it
-
-```bash
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-.venv/bin/uvicorn app.main:app --reload
-# then POST a PDF to http://127.0.0.1:8000/reports/upload
-# docs: http://127.0.0.1:8000/docs
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-## Test it
+On macOS or Linux, use `python3` to create the environment and `.venv/bin/python` to run the following commands. Open [http://127.0.0.1:8000](http://127.0.0.1:8000) for the dashboard and [/docs](http://127.0.0.1:8000/docs) for the API reference. The dashboard uses a modern browser and works without a separate frontend server. Keep the server on loopback for the single-user milestone demo.
 
-```bash
-.venv/bin/python -m pytest tests/ -q
+## Run the demo
+
+In a second terminal:
+
+```powershell
+.\.venv\Scripts\python.exe -m app.demo
 ```
 
-The test builds a sample CTI PDF in-memory and checks the whole chain:
-PDF text → IOCs (SHA-256, domain, file path, registry key, IP) →
-techniques T1059.001 (PowerShell) and T1547.001 (Run-key persistence) →
-valid Sigma YAML for each IOC above threshold.
+Upload the generated `sigmaforge-demo.pdf` from the dashboard. Leave the publication date blank for this fixture. Expect **1 page, 9 indicators, 5 ATT&CK candidate records and 7 draft Sigma rules**. Open IPv4 evidence for `192.0.2.42` to see both the defanged and normalized source spellings. The allowlisted control and full URL stay visible as indicators. The first falls below the rule threshold and the second has no supported full-URL selector. The report remains available under Recent reports after a restart.
 
-Verified on 2026-11-02: 1 test passed; API upload of the same sample
-returned 7 IOCs, 5 technique mappings and 7 IOC Sigma rules.
+For a direct API check from PowerShell:
+
+```powershell
+curl.exe -s -F "file=@sigmaforge-demo.pdf" http://127.0.0.1:8000/reports/upload
+curl.exe -s http://127.0.0.1:8000/reports
+```
+
+## Test and configure
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+| Setting | Behavior |
+| --- | --- |
+| `SIGMAFORGE_DB` | Optional database path. The default is `data/sigmaforge.db` in the project. Back up an existing database before first use because the application adds fields and tables. |
+| `requirements-pymupdf.txt` | Install this dependency profile to select the PyMuPDF reader automatically. The default profile uses pypdf and was the profile verified here. Image-only scans require external OCR. |
+| `SIGMAFORGE_ATTACK_STIX` | Absolute path to a local [Enterprise ATT&CK STIX bundle](https://github.com/mitre-attack/attack-stix-data). The candidate view uses the bundled development dictionary when it is unset. |
+| `SIGMAFORGE_MODEL_PATH` | Optional local model directory for the existing semantic scoring hook. The separate `sentence-transformers` dependency and a local all-MiniLM-L6-v2 model are required. The offline demo does not use this path. |
+
+## Import an APTnotes corpus
+
+The importer takes a JSON array. Each entry needs `url` (direct HTTPS archive PDF URL), `filename` (a PDF basename) and `sha256` (the pinned 64-hexadecimal-character digest). The optional fields are `publication_date` (YYYY-MM-DD) and `threat_actor`. The [APTnotes listing](https://github.com/aptnotes/data) documents SHA-1. Prepare a separate SHA-256 manifest from the exact vetted files before running the importer. An unpinned file cannot pass the checksum gate.
+
+```powershell
+.\.venv\Scripts\python.exe -m app.corpus .\manifest.json
+```
+
+Only import reports you are authorized to use. The tests cover retry and checksum behavior with controlled input. Live APTnotes acquisition has yet to be verified in this milestone.
+
