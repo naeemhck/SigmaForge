@@ -1,117 +1,312 @@
-const form = document.querySelector('#upload');
-const status = document.querySelector('#status');
-const history = document.querySelector('#history');
-const article = document.querySelector('#results');
-const submit = form.querySelector('button');
-let selection = 0;
-let active = null;
+const view = document.querySelector('#view');
+const recent = document.querySelector('#recent');
+const crumb = document.querySelector('#location');
+const dialog = document.querySelector('#upload-dialog');
+const upload = document.querySelector('#upload');
+const notice = document.querySelector('#notice');
+const state = { reports: [], report: null, tab: 'indicators', query: '', type: '', selected: null, sequence: 0 };
+const types = {ipv4: 'IPv4', domain: 'Domain', url: 'URL', sha256: 'SHA-256', md5: 'MD5', registry: 'Registry', filepath: 'File path', executable: 'Executable'};
+const tabNames = {indicators: 'Indicators', techniques: 'ATT&CK', rules: 'Sigma rules', text: 'Report text'};
 
-function element(tag, text, className) {
+function el(tag, text, cls) {
   const node = document.createElement(tag);
-  if (text !== undefined) node.textContent = text;
-  if (className) node.className = className;
+  if (text !== null && text !== undefined) node.textContent = text;
+  if (cls) node.className = cls;
   return node;
 }
-
+function box(cls, ...children) {
+  const node = el('div', null, cls);
+  node.append(...children);
+  return node;
+}
+function button(label, cls, action) {
+  const node = el('button', label, cls);
+  node.type = 'button';
+  node.addEventListener('click', action);
+  return node;
+}
+function link(label, target, cls) {
+  const node = el('a', label, cls);
+  node.href = target;
+  return node;
+}
+function count(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
+function typeName(key) { return types[key] || key; }
+function panel(title, extra) {
+  const body = el('section', null, 'panel');
+  const head = box('panel-head', el('h2', title));
+  if (extra) head.append(extra);
+  body.append(head);
+  return body;
+}
 async function request(url, options) {
   const response = await fetch(url, options);
-  const result = await response.json();
-  if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'The request could not be completed.');
-  return result;
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not complete the request.');
+  }
+  return response.json();
 }
-
-async function loadHistory() {
-  const results = await request('/reports');
-  history.replaceChildren();
-  if (!results.length) history.append(element('p', 'No reports yet.', 'hint'));
-  for (const report of results) {
-    const item = element('button', report.filename);
-    item.type = 'button';
-    item.dataset.report = report.id;
-    item.setAttribute('aria-current', String(report.id === active));
-    item.addEventListener('click', () => showReport(report.id));
-    history.append(item);
+function announce(message, error = false) {
+  notice.hidden = !message;
+  notice.textContent = message;
+  notice.className = error ? 'error' : '';
+}
+function fileBadge(status) {
+  return el('span', status ? status[0].toUpperCase() + status.slice(1) : 'Unknown', 'status');
+}
+function updateRail() {
+  const library = document.querySelector('#library-link');
+  if (location.hash === '#reports') library.setAttribute('aria-current', 'page');
+  else library.removeAttribute('aria-current');
+  recent.replaceChildren();
+  for (const row of state.reports.slice(0, 8)) {
+    const a = link('', '#report-' + row.id, 'recent-item');
+    a.append(el('span', null, 'file-icon'), el('span', row.filename, 'recent-name'));
+    a.title = row.filename;
+    if (row.id === state.report?.id) a.setAttribute('aria-current', 'page');
+    recent.append(a);
   }
 }
-
-function section(title) {
-  const group = element('section', undefined, 'group');
-  group.append(element('h3', title));
-  article.append(group);
-  return group;
+function renderLibrary() {
+  crumb.textContent = 'Report library';
+  const header = box('library-head', el('h1', 'Report library'));
+  const list = panel('Recent reports', el('span', String(state.reports.length), 'count-note'));
+  const rows = box('library-list');
+  for (const item of state.reports) {
+    const a = link('', '#report-' + item.id, 'library-row');
+    a.append(el('span', null, 'file-icon'), el('strong', item.filename), fileBadge(item.status));
+    rows.append(a);
+  }
+  if (!state.reports.length) rows.append(el('p', 'Upload a CTI report to start reviewing its findings.', 'empty'));
+  list.append(rows);
+  view.replaceChildren(header, list);
 }
-
-function disclosure(container, title, value) {
-  const details = element('details');
-  details.append(element('summary', title), element('pre', value));
-  container.append(details);
-}
-
-async function showReport(id) {
-  const requested = ++selection;
+async function route() {
+  const ticket = ++state.sequence;
+  if (location.hash === '#reports' || !state.reports.length) {
+    state.report = null;
+    updateRail();
+    renderLibrary();
+    return;
+  }
+  const explicit = /^#report-(\d+)$/.exec(location.hash);
+  const id = explicit ? Number(explicit[1]) : state.reports[0].id;
   try {
     const report = await request('/reports/' + id);
-    if (requested !== selection) return;
-    active = id;
-    for (const button of history.querySelectorAll('button')) {
-      button.setAttribute('aria-current', String(button.dataset.report === String(id)));
-    }
-    article.replaceChildren(element('h2', report.filename));
-    const meta = element('div', undefined, 'result-meta');
-    meta.append(element('span', report.pages + ' pages · ' + report.iocs.length + ' indicators · ' + report.rules.length + ' draft rules'),
-                element('span', 'SHA-256 ' + report.sha256));
-    for (const [key, name] of [['source_url', 'Source'], ['publication_date', 'Published'], ['threat_actor', 'Threat actor']]) {
-      if (report.metadata[key]) meta.append(element('span', name + ' ' + report.metadata[key]));
-    }
-    article.append(meta);
-    disclosure(article, 'Extracted report text', report.text ?? 'The original report needs to be uploaded again to recover the text.');
-    const groups = Map.groupBy(report.iocs, (item) => item.type);
-    if (!groups.size) section('Indicators').append(element('p', 'No indicators were extracted.', 'hint'));
-    for (const [type, items] of groups) {
-      const list = element('ul');
-      for (const item of items) {
-        const row = element('li');
-        row.append(element('code', item.value), element('span', item.confidence.toFixed(2), 'confidence'));
-        const details = element('details');
-        details.append(element('summary', item.evidence.length + ' evidence records · ' + item.report_count + ' reports'));
-        for (const entry of item.evidence) {
-          details.append(element('p', (entry.page ? 'Page ' + entry.page + ' · ' : '') + entry.original + ' · ' + entry.context, 'evidence'));
-        }
-        row.append(details);
-        list.append(row);
-      }
-      section(type.replaceAll('_', ' ')).append(list);
-    }
-    const ttps = section('ATT&CK candidates');
-    if (!report.techniques.length) ttps.append(element('p', 'No technique candidates were extracted.', 'hint'));
-    for (const item of report.techniques) {
-      const description = (item.source_page ? 'Page ' + item.source_page + '\n' : '') + item.method + '\n' + item.source_sentence;
-      disclosure(ttps, item.technique_id + ' · ' + item.technique_name + ' · ' + item.confidence.toFixed(2), description);
-    }
-    const drafts = section('Draft Sigma rules');
-    if (!report.rules.length) drafts.append(element('p', 'No draft rules met the report and indicator criteria.', 'hint'));
-    for (const rule of report.rules) disclosure(drafts, rule.title, JSON.stringify(rule, null, 2));
-  } catch (error) {
-    if (requested === selection) article.replaceChildren(element('h2', 'Report results'), element('p', error.message, 'error'));
+    if (ticket !== state.sequence) return;
+    Object.assign(state, { report, tab:'indicators', query:'', type:'', selected:null });
+    updateRail();
+    renderReport();
+  } catch (err) {
+    if (ticket !== state.sequence) return;
+    state.report = null;
+    updateRail();
+    view.replaceChildren(el('p', err.message, 'empty error'), link('Open report library', '#reports', 'secondary'));
   }
 }
-
-form.addEventListener('submit', async (event) => {
-  event.preventDefault();
-  submit.disabled = true;
-  status.className = '';
-  status.textContent = 'Uploading and analysing…';
+function renderReport() {
+  const r = state.report;
+  crumb.textContent = 'Report review';
+  const meta = box('report-meta', el('span', count(r.pages, 'page')));
+  if (r.metadata?.threat_actor) meta.append(el('span', r.metadata.threat_actor));
+  if (r.metadata?.publication_date) meta.append(el('span', r.metadata.publication_date));
+  const title = box('report-title', el('div', 'Report ' + String(r.id).padStart(3, '0'), 'eyebrow'), el('h1', r.filename), meta);
+  const tabs = box('tabs');
+  tabs.setAttribute('role','tablist');
+  tabs.setAttribute('aria-label','Report sections');
+  const sizes = {indicators:r.iocs.length, techniques:r.techniques.length, rules:r.rules.length};
+  for (const [key,name] of Object.entries(tabNames)) {
+    const control = button(name, 'tab', () => selectTab(key));
+    control.id = 'tab-' + key;
+    control.dataset.key = key;
+    control.setAttribute('role','tab');
+    control.setAttribute('aria-controls','report-panel');
+    if (key in sizes) control.append(el('span', String(sizes[key]), 'tab-count'));
+    control.addEventListener('keydown', (evt) => {
+      const keys = Object.keys(tabNames);
+      const i = keys.indexOf(key);
+      const dest = {ArrowRight:(i+1)%keys.length, ArrowLeft:(i-1+keys.length)%keys.length, Home:0, End:keys.length-1}[evt.key];
+      if (dest === undefined) return;
+      evt.preventDefault();
+      selectTab(keys[dest]);
+      document.querySelector('#tab-' + keys[dest]).focus();
+    });
+    tabs.append(control);
+  }
+  const body = box('');
+  body.id = 'report-panel';
+  body.setAttribute('role', 'tabpanel');
+  view.replaceChildren(box('hero', title, fileBadge(r.status)), tabs, body);
+  selectTab(state.tab);
+}
+function selectTab(key) {
+  state.tab = key;
+  for (const control of view.querySelectorAll('[role=tab]')) {
+    const chosen = control.dataset.key === key;
+    control.setAttribute('aria-selected', String(chosen));
+    control.tabIndex = chosen ? 0 : -1;
+  }
+  const body = document.querySelector('#report-panel');
+  body.setAttribute('aria-labelledby','tab-' + key);
+  body.replaceChildren();
+  if (key === 'indicators') renderIndicators(body);
+  else if (key === 'text') renderText(body);
+  else renderRecords(body, key);
+}
+function highlight(text, original) {
+  const p = el('p');
+  const at = original ? text.indexOf(original) : -1;
+  if (at < 0) p.textContent = text;
+  else p.append(text.slice(0, at), el('mark', original), text.slice(at + original.length));
+  return p;
+}
+function evidencePanel(item) {
+  const section = panel('Source evidence');
+  section.classList.add('inspector');
+  if (!item) {
+    section.append(el('p', 'Select an indicator to inspect its source.', 'empty'));
+    return section;
+  }
+  const details = box('inspect-body', el('div', typeName(item.type), 'label'), el('h3', item.value, 'inspect-value'),
+    el('p', 'Confidence ' + item.confidence.toFixed(2) + ' · Found in ' + count(item.report_count, 'report'), 'inspect-stats'));
+  for (const evidence of item.evidence) {
+    const page = evidence.page == null ? 'Source passage' : 'Page ' + evidence.page;
+    const passage = box('passage', el('div', page, 'label'), highlight(evidence.context || '', evidence.original));
+    if (evidence.original && !evidence.context?.includes(evidence.original)) passage.append(el('div', evidence.original, 'original'));
+    details.append(passage);
+  }
+  if (!item.evidence.length) details.append(el('p', 'No passages are available for this indicator.', 'muted'));
+  section.append(details);
+  return section;
+}
+function renderIndicators(body) {
+  const r = state.report;
+  const tally = el('span', null, 'count-note');
+  const listing = panel('Indicator register', tally);
+  const search = el('input');
+  search.type = 'search'; search.placeholder = 'Find an indicator…'; search.value = state.query;
+  search.setAttribute('aria-label', 'Find an indicator');
+  const kind = el('select');
+  kind.setAttribute('aria-label','Filter by indicator type');
+  kind.add(new Option('All types',''));
+  for (const key of [...new Set(r.iocs.map(item => item.type))].sort((a,b) => typeName(a).localeCompare(typeName(b)))) {
+    kind.add(new Option(typeName(key),key));
+  }
+  kind.value = state.type;
+  const rows = el('tbody');
+  const table = el('table');
+  table.setAttribute('aria-label','Extracted indicators');
+  const thead = el('thead');
+  const labels = el('tr');
+  for (const [name,cls] of [['Indicator','value-col'],['Type','type-col'],['Confidence','score-col']]) {
+    const th = el('th',name,cls); th.scope='col'; labels.append(th);
+  }
+  thead.append(labels); table.append(thead,rows);
+  const empty = el('p',null,'empty');
+  listing.append(box('filters',box('searchbox',search),kind), table, empty);
+  const inspector = box('');
+  body.append(box('review',listing,inspector));
+  const ordered = [...r.iocs].sort((a,b) => b.evidence.length-a.evidence.length || a.value.localeCompare(b.value));
+  function draw() {
+    const term = state.query.trim().toLowerCase();
+    const filtered = ordered.filter(item => (!state.type || item.type === state.type) &&
+      (!term || item.value.toLowerCase().includes(term) || typeName(item.type).toLowerCase().includes(term)));
+    const selected = filtered.find(item => item.id === state.selected) || filtered[0];
+    state.selected = selected?.id ?? null;
+    tally.textContent = filtered.length === ordered.length ? count(filtered.length, 'finding') : filtered.length + ' of ' + ordered.length;
+    rows.replaceChildren();
+    function choose(item, scroll) {
+      state.selected = item.id;
+      for (const row of rows.children) {
+        const chosen = row.dataset.id === String(item.id);
+        row.classList.toggle('selected', chosen);
+        row.querySelector('button').setAttribute('aria-pressed', String(chosen));
+      }
+      inspector.replaceChildren(evidencePanel(item));
+      if (scroll && matchMedia('(max-width:680px)').matches) inspector.scrollIntoView({block:'start'});
+    }
+    for (const item of filtered) {
+      const row = el('tr');
+      row.dataset.id = item.id;
+      const key = button(item.value, 'value', () => choose(item,true));
+      key.title = item.value;
+      key.setAttribute('aria-pressed', String(item.id === state.selected));
+      const name = el('td'); name.append(key);
+      const meter = el('meter'); meter.min=0; meter.max=1; meter.value=item.confidence; meter.setAttribute('aria-hidden','true');
+      const score = el('td'); score.append(box('score',meter,el('span',item.confidence.toFixed(2))));
+      row.classList.toggle('selected', item.id === state.selected);
+      row.addEventListener('click', evt => { if (!evt.target.closest('button')) choose(item,true); });
+      row.append(name,el('td',typeName(item.type),'type-name'),score);
+      rows.append(row);
+    }
+    empty.hidden = Boolean(filtered.length);
+    empty.textContent = ordered.length ? 'No indicators match these filters.' : 'No indicators were extracted.';
+    inspector.replaceChildren(evidencePanel(selected));
+  }
+  search.addEventListener('input',()=>{state.query=search.value;draw();});
+  kind.addEventListener('change',()=>{state.type=kind.value;draw();});
+  draw();
+}
+function renderRecords(body,key) {
+  const mapping = key === 'techniques';
+  const items = state.report[key];
+  const section = panel(mapping ? 'Technique candidates' : 'Draft Sigma rules',el('span',count(items.length,mapping ? 'mapping' : 'rule'),'count-note'));
+  const list = box('rows');
+  for (const item of items) {
+    const info = el('details',null,'record');
+    if (mapping) {
+      info.append(el('summary',item.technique_id + ' · ' + item.technique_name),
+        el('p', (item.source_page ? 'Page ' + item.source_page + ' · ' : '') + item.method.replaceAll('_',' ') + ' · Confidence ' + item.confidence.toFixed(2)),
+        el('p',item.source_sentence));
+    } else {
+      info.append(el('summary',item.title),el('p',item.description),el('pre',JSON.stringify(item,null,2)));
+    }
+    list.append(info);
+  }
+  if (!items.length) list.append(el('p',mapping ? 'No technique candidates were extracted.' : 'No draft rules met the generation criteria.','empty'));
+  section.append(list); body.append(section);
+}
+function renderText(body) {
+  const r = state.report;
+  const text = panel('Extracted text',el('span',count(r.pages,'page'),'count-note'));
+  text.append(el('p',r.text ?? 'Upload the original PDF again to recover its text.','report-text'));
+  const info = panel('File details');
+  const fields = el('dl',null,'file-details');
+  for (const [name,value] of [['Filename',r.filename],['SHA-256',r.sha256],['Source URL',r.metadata?.source_url],['Publication date',r.metadata?.publication_date],['Threat actor',r.metadata?.threat_actor]]) {
+    if (value) fields.append(el('dt',name),el('dd',value));
+  }
+  info.append(fields); body.append(box('review',text,info));
+}
+const uploadStatus = document.querySelector('#upload-status');
+let submitting = false;
+document.querySelector('#new-report').addEventListener('click',() => {
+  uploadStatus.textContent=''; uploadStatus.className=''; dialog.showModal(); document.querySelector('#pdf').focus();
+});
+for (const id of ['close-upload','cancel-upload']) document.getElementById(id).addEventListener('click',()=>{if(!submitting)dialog.close();});
+dialog.addEventListener('cancel',evt=>{if(submitting)evt.preventDefault();});
+upload.addEventListener('submit',async evt=>{
+  evt.preventDefault();
+  if (submitting) return;
+  submitting=true;
+  const buttons = [...dialog.querySelectorAll('button')];
+  buttons.forEach(node=>{node.disabled=true;});
+  uploadStatus.className=''; uploadStatus.textContent='Uploading and analysing…';
   try {
-    const report = await request('/reports/upload', { method: 'POST', body: new FormData(form) });
-    status.textContent = report.expired ? 'Report saved. The publication date is outside the rule generation window.' : 'Report saved.';
-    form.reset();
-    await Promise.all([loadHistory(), showReport(report.report_id)]);
-  } catch (error) {
-    status.className = 'error';
-    status.textContent = error.message;
+    const receipt = await request('/reports/upload',{method:'POST',body:new FormData(upload)});
+    upload.reset(); dialog.close();
+    announce(receipt.expired ? 'Report saved. Its publication date is outside the rule generation window.' : 'Report saved.');
+    state.reports = await request('/reports');
+    location.hash = 'report-' + receipt.report_id;
+  } catch(err) {
+    if (dialog.open) {uploadStatus.className='error';uploadStatus.textContent=err.message;}
+    else announce(err.message,true);
   } finally {
-    submit.disabled = false;
+    submitting=false; buttons.forEach(node=>{node.disabled=false;});
   }
 });
-loadHistory().catch((error) => history.replaceChildren(element('p', error.message, 'error')));
-
+window.addEventListener('hashchange', route);
+(async () => {
+  try {state.reports=await request('/reports'); await route();}
+  catch(err) {view.replaceChildren(el('p',err.message,'empty error'));}
+})();
