@@ -279,9 +279,40 @@ function renderText(body) {
   info.append(fields); body.append(box('review',text,info));
 }
 const uploadStatus = document.querySelector('#upload-status');
+const uploadProgress = document.querySelector('#upload-progress');
+async function watchJob(jobId) {
+  // Live progress over server-sent events (FR-28); falls back to polling.
+  if (typeof EventSource === 'undefined') {
+    for (;;) {
+      const job = await request(`/jobs/${jobId}`);
+      uploadProgress.value = job.progress;
+      uploadStatus.textContent = `${job.stage}… ${job.progress}%`;
+      if (job.status === 'done') return job;
+      if (job.status === 'failed') throw new Error(job.error || 'Analysis failed.');
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+  }
+  return new Promise((resolve, reject) => {
+    const source = new EventSource(`/jobs/${jobId}/events`);
+    let finished = false;
+    source.onmessage = evt => {
+      const job = JSON.parse(evt.data);
+      uploadProgress.value = job.progress;
+      uploadStatus.textContent = `${job.stage}… ${job.progress}%`;
+      if (job.status === 'done') { finished = true; source.close(); resolve(job); }
+      if (job.status === 'failed') { finished = true; source.close(); reject(new Error(job.error || 'Analysis failed.')); }
+    };
+    source.addEventListener('timeout', () => { finished = true; source.close(); reject(new Error('Analysis timed out.')); });
+    source.onerror = () => {
+      source.close();
+      if (!finished) reject(new Error('Progress stream closed before the job finished.'));
+    };
+  });
+}
 let submitting = false;
 document.querySelector('#new-report').addEventListener('click',() => {
-  uploadStatus.textContent=''; uploadStatus.className=''; dialog.showModal(); document.querySelector('#pdf').focus();
+  uploadStatus.textContent=''; uploadStatus.className=''; uploadProgress.hidden=true; uploadProgress.value=0;
+  dialog.showModal(); document.querySelector('#pdf').focus();
 });
 for (const id of ['close-upload','cancel-upload']) document.getElementById(id).addEventListener('click',()=>{if(!submitting)dialog.close();});
 dialog.addEventListener('cancel',evt=>{if(submitting)evt.preventDefault();});
@@ -291,13 +322,16 @@ upload.addEventListener('submit',async evt=>{
   submitting=true;
   const buttons = [...dialog.querySelectorAll('button')];
   buttons.forEach(node=>{node.disabled=true;});
-  uploadStatus.className=''; uploadStatus.textContent='Uploading and analysing…';
+  uploadStatus.className=''; uploadStatus.textContent='Uploading…'; uploadProgress.hidden=true;
   try {
     const receipt = await request('/reports/upload',{method:'POST',body:new FormData(upload)});
+    uploadProgress.hidden=false; uploadProgress.value=0;
+    uploadStatus.textContent='Queued… 0%';
+    const job = await watchJob(receipt.job_id);
     upload.reset(); dialog.close();
-    announce(receipt.expired ? 'Report saved. Its publication date is outside the rule generation window.' : 'Report saved.');
+    announce('Report saved.');
     state.reports = await request('/reports');
-    location.hash = 'report-' + receipt.report_id;
+    location.hash = 'report-' + job.report_id;
   } catch(err) {
     if (dialog.open) {uploadStatus.className='error';uploadStatus.textContent=err.message;}
     else announce(err.message,true);

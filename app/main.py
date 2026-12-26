@@ -1,14 +1,16 @@
 """Run locally with python -m uvicorn app.main:app."""
 from __future__ import annotations
 
+import json
 import os
+import time
 from contextlib import closing
 from datetime import date
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from .db import connect, create_job, list_jobs, list_reports, read_report
@@ -93,6 +95,35 @@ def get_job_status(job_id: int):
     if job is None:
         raise HTTPException(404, "Job not found.")
     return job
+
+
+@app.get("/jobs/{job_id}/events")
+def job_events(job_id: int):
+    """Stream a job's progress as server-sent events (FR-28). One data event per
+    progress change, then the stream ends when the job is done or failed (or
+    after 120 seconds with a timeout event, so no connection hangs forever)."""
+    if job_or_none(DB_PATH, job_id) is None:
+        raise HTTPException(404, "Job not found.")
+
+    def events():
+        seen = None
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            job = job_or_none(DB_PATH, job_id)
+            if job is None:
+                break
+            snapshot = (job["status"], job["progress"], job["stage"], job["error"],
+                        job["report_id"])
+            if snapshot != seen:
+                seen = snapshot
+                yield f"data: {json.dumps(job)}\n\n"
+            if job["status"] in ("done", "failed"):
+                return
+            time.sleep(0.25)
+        yield "event: timeout\ndata: {\"error\": \"job did not finish within 120 seconds\"}\n\n"
+
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/reports/{report_id}")
