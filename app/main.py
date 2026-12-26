@@ -10,11 +10,10 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from starlette.concurrency import run_in_threadpool
 
-from .db import connect, list_reports, read_report
-from .ingestion import InvalidReport
-from .pipeline import IOC_THRESHOLD, process_report
+from .db import connect, create_job, list_jobs, list_reports, read_report
+from .jobs import job_or_none, start_job
+from .pipeline import IOC_THRESHOLD
 from .uploads import read_upload
 
 _ROOT = Path(__file__).resolve().parent
@@ -42,14 +41,21 @@ def reports():
         return list_reports(conn)
 
 
-@app.post("/reports/upload", openapi_extra={"requestBody": {"required": True, "content": {
+@app.post("/reports/upload", status_code=202, openapi_extra={"requestBody": {"required": True, "content": {
     "multipart/form-data": {"schema": {"type": "object", "required": ["file"], "properties": {
         "file": {"type": "string", "format": "binary"}, "source_url": {"type": "string"},
         "publication_date": {"type": "string", "format": "date"}, "threat_actor": {"type": "string"},
     }}}, "application/pdf": {"schema": {"type": "string", "format": "binary"}},
 }}})
 async def upload_report(request: Request):
+    """Accept a report PDF and queue it for extraction (FR-2). Returns 202 with the
+    job id at once; the dashboard polls GET /jobs/{id} or streams its SSE feed
+    (FR-28) for live progress instead of waiting on the upload call."""
     name, contents, metadata = await read_upload(request)
+    if not contents.startswith(b"%PDF-"):
+        # Reject files that are not PDFs at all at once; deeper validation
+        # (encryption, page count, readability) still fails the job async.
+        raise HTTPException(400, "The file does not have a valid PDF header.")
     source_url = metadata.get("source_url") or None
     publication_date = None
     if metadata.get("publication_date"):
@@ -66,11 +72,27 @@ async def upload_report(request: Request):
             raise HTTPException(422, "Source URL must be an HTTP or HTTPS URL without credentials.") from exc
     if publication_date and publication_date > date.today():
         raise HTTPException(422, "Publication date cannot be in the future.")
-    try:
-        return await run_in_threadpool(process_report, DB_PATH, name, contents, source_url=source_url,
-                                      publication_date=publication_date, threat_actor=metadata.get("threat_actor") or None)
-    except InvalidReport as exc:
-        raise HTTPException(400, str(exc)) from exc
+    with closing(connect(DB_PATH)) as conn:
+        job_id = create_job(conn, name)
+    start_job(DB_PATH, job_id, name, contents, source_url=source_url,
+              publication_date=publication_date, threat_actor=metadata.get("threat_actor") or None)
+    return {"job_id": job_id, "status": "queued", "filename": name}
+
+
+@app.get("/jobs")
+def jobs():
+    """List recent upload jobs, newest first (FR-2)."""
+    with closing(connect(DB_PATH)) as conn:
+        return list_jobs(conn)
+
+
+@app.get("/jobs/{job_id}")
+def get_job_status(job_id: int):
+    """One upload job: status, progress, stage, error and report id (FR-2)."""
+    job = job_or_none(DB_PATH, job_id)
+    if job is None:
+        raise HTTPException(404, "Job not found.")
+    return job
 
 
 @app.get("/reports/{report_id}")

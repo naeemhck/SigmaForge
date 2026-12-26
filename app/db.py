@@ -54,7 +54,8 @@ def connect(db_path: Path) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     try:
         conn.execute("PRAGMA foreign_keys = ON")
-        if conn.execute("PRAGMA user_version").fetchone()[0] < 1:
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if version < 1:
             conn.executescript(_SCHEMA)
             with conn:
                 conn.execute("BEGIN IMMEDIATE")
@@ -70,6 +71,20 @@ def connect(db_path: Path) -> sqlite3.Connection:
                                 FROM iocs i JOIN canonical_iocs c ON c.type=i.type AND c.value=i.value
                                 WHERE NOT EXISTS (SELECT 1 FROM ioc_evidence e WHERE e.report_id=i.report_id AND e.indicator_id=c.id)""")
                 conn.execute("PRAGMA user_version = 1")
+            version = 1
+        if version < 2:
+            conn.executescript("""
+CREATE TABLE IF NOT EXISTS jobs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, report_id INTEGER REFERENCES reports(id),
+  filename TEXT NOT NULL, status TEXT NOT NULL, progress INTEGER NOT NULL DEFAULT 0,
+  stage TEXT NOT NULL DEFAULT 'queued', error TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS ix_jobs_status_created ON jobs(status, created_at);
+""")
+            with conn:
+                conn.execute("PRAGMA user_version = 2")
         return conn
     except Exception:
         conn.close()
@@ -146,4 +161,38 @@ def read_report(conn, report_id):
         "rules": [yaml.safe_load(t[0]) for t in conn.execute(
             "SELECT rule_yaml FROM rules WHERE report_id=? ORDER BY id", (report_id,))],
     }
+
+
+def create_job(conn, filename: str) -> int:
+    """Create a queued upload job and return its id (FR-2)."""
+    with conn:
+        return conn.execute(
+            "INSERT INTO jobs(filename,status,progress,stage) VALUES(?,'queued',0,'queued')",
+            (filename,)).lastrowid
+
+
+def update_job(conn, job_id: int, *, status=None, progress=None, stage=None, error=None,
+               report_id=None) -> None:
+    """Update a job row; only the supplied fields change (FR-2)."""
+    fields, values = [], []
+    for name, value in (("status", status), ("progress", progress), ("stage", stage),
+                        ("error", error), ("report_id", report_id)):
+        if value is not None:
+            fields.append(f"{name}=?")
+            values.append(value)
+    if not fields:
+        return
+    fields.append("updated_at=strftime('%Y-%m-%dT%H:%M:%SZ', 'now')")
+    with conn:
+        conn.execute(f"UPDATE jobs SET {', '.join(fields)} WHERE id=?", (*values, job_id))
+
+
+def get_job(conn, job_id: int):
+    row = conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+    return dict(row) if row is not None else None
+
+
+def list_jobs(conn, limit=50):
+    return [dict(row) for row in conn.execute(
+        "SELECT * FROM jobs ORDER BY id DESC LIMIT ?", (limit,))]
 
