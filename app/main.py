@@ -12,8 +12,10 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
-from .db import connect, create_job, list_jobs, list_reports, read_report
+from .db import (DECISIONS, add_decision, connect, create_job, list_decisions,
+                 list_jobs, list_reports, read_report)
 from .jobs import job_or_none, start_job
 from .pipeline import IOC_THRESHOLD
 from .uploads import read_upload
@@ -133,4 +135,46 @@ def get_report(report_id: int):
     if report is None:
         raise HTTPException(404, "Report not found.")
     return report
+
+
+class DecisionIn(BaseModel):
+    decision: str
+    rule_id: str | None = None
+    rule_title: str | None = None
+    comment: str = ""
+    analyst: str = "analyst"
+
+
+@app.post("/reports/{report_id}/decisions", status_code=201)
+def add_report_decision(report_id: int, body: DecisionIn):
+    """Record one analyst review decision for audit (FR-34). Approve, Reject and
+    Needs Tuning take effect as recorded decisions. Re-Test and Rollback are
+    recorded too, but their execution is FR-45 / FR-41 (both deferred), so the
+    response says plainly that execution is not available yet."""
+    if body.decision not in DECISIONS:
+        raise HTTPException(422, f"Decision must be one of: {', '.join(DECISIONS)}.")
+    with closing(connect(DB_PATH)) as conn:
+        if read_report(conn, report_id) is None:
+            raise HTTPException(404, "Report not found.")
+        decision_id = add_decision(conn, report_id, body.decision, rule_id=body.rule_id,
+                                   rule_title=body.rule_title, comment=body.comment,
+                                   analyst=body.analyst)
+        decision = dict(conn.execute(
+            "SELECT * FROM analyst_decisions WHERE id=?", (decision_id,)).fetchone())
+    if body.decision in ("retest", "rollback"):
+        decision["execution"] = "not_available"
+        decision["execution_note"] = ("Recorded for audit. Re-Test/Rollback execution is not "
+                                      "available yet (FR-45/FR-41, deferred).")
+    else:
+        decision["execution"] = "recorded"
+    return decision
+
+
+@app.get("/reports/{report_id}/decisions")
+def get_report_decisions(report_id: int):
+    """Decision history for one report, oldest first (FR-34)."""
+    with closing(connect(DB_PATH)) as conn:
+        if read_report(conn, report_id) is None:
+            raise HTTPException(404, "Report not found.")
+        return list_decisions(conn, report_id)
 

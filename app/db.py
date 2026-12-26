@@ -85,6 +85,19 @@ CREATE INDEX IF NOT EXISTS ix_jobs_status_created ON jobs(status, created_at);
 """)
             with conn:
                 conn.execute("PRAGMA user_version = 2")
+            version = 2
+        if version < 3:
+            conn.executescript("""
+CREATE TABLE IF NOT EXISTS analyst_decisions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, report_id INTEGER NOT NULL REFERENCES reports(id),
+  rule_id TEXT, rule_title TEXT, decision TEXT NOT NULL, comment TEXT NOT NULL DEFAULT '',
+  analyst TEXT NOT NULL DEFAULT 'analyst',
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS ix_decisions_report ON analyst_decisions(report_id, created_at);
+""")
+            with conn:
+                conn.execute("PRAGMA user_version = 3")
         return conn
     except Exception:
         conn.close()
@@ -206,4 +219,25 @@ def get_job(conn, job_id: int):
 def list_jobs(conn, limit=50):
     return [dict(row) for row in conn.execute(
         "SELECT * FROM jobs ORDER BY id DESC LIMIT ?", (limit,))]
+
+
+DECISIONS = ("approve", "reject", "needs_tuning", "retest", "rollback")
+
+
+def add_decision(conn, report_id: int, decision: str, *, rule_id=None, rule_title=None,
+                 comment="", analyst="analyst") -> int:
+    """Persist one analyst review decision for audit (FR-34)."""
+    if decision not in DECISIONS:
+        raise ValueError(f"Unknown decision: {decision!r}")
+    with conn:
+        return conn.execute(
+            """INSERT INTO analyst_decisions(report_id, rule_id, rule_title, decision, comment, analyst)
+               VALUES(?,?,?,?,?,?)""",
+            (report_id, rule_id, rule_title, decision, comment, analyst)).lastrowid
+
+
+def list_decisions(conn, report_id: int):
+    return [dict(row) for row in conn.execute(
+        """SELECT id, report_id, rule_id, rule_title, decision, comment, analyst, created_at
+           FROM analyst_decisions WHERE report_id=? ORDER BY id""", (report_id,))]
 
