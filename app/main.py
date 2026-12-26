@@ -14,8 +14,10 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .db import (DECISIONS, add_decision, connect, create_job, list_decisions,
-                 list_jobs, list_reports, read_report)
+from .db import (DECISIONS, HeldOutVariantError, add_decision, connect, create_job,
+                 create_variant, get_variant, list_decisions, list_jobs, list_reports,
+                 list_variant_access, list_variants, lock_variant, read_report,
+                 update_variant)
 from .jobs import job_or_none, start_job
 from .pipeline import IOC_THRESHOLD
 from .uploads import read_upload
@@ -177,4 +179,79 @@ def get_report_decisions(report_id: int):
         if read_report(conn, report_id) is None:
             raise HTTPException(404, "Report not found.")
         return list_decisions(conn, report_id)
+
+
+class VariantIn(BaseModel):
+    name: str
+    kind: str
+    technique_id: str | None = None
+    content: str = ""
+    author: str = "analyst"
+
+
+@app.post("/procedure-variants", status_code=201)
+def create_procedure_variant(body: VariantIn):
+    """Author a procedure variant (FR-23). Kind is 'tuning' (the Rule Tuning
+    Agent may use it) or 'held_out' (locked, withheld from all generation and
+    tuning, used once for the final generalisation measurement). No content is
+    seeded: variants are authored by a human, so only what is supplied is stored."""
+    if body.kind not in ("tuning", "held_out"):
+        raise HTTPException(422, "Variant kind must be 'tuning' or 'held_out'.")
+    with closing(connect(DB_PATH)) as conn:
+        variant_id = create_variant(conn, body.name, body.kind, technique_id=body.technique_id,
+                                    content=body.content, author=body.author)
+        return next(v for v in list_variants(conn) if v["id"] == variant_id)
+
+
+@app.get("/procedure-variants")
+def procedure_variants():
+    """Variant metadata only; content is never listed (FR-23)."""
+    with closing(connect(DB_PATH)) as conn:
+        return list_variants(conn)
+
+
+@app.get("/procedure-variants/{variant_id}")
+def read_procedure_variant(variant_id: int, purpose: str = ""):
+    """Read one variant's content behind the FR-23 guard: a held-out variant is
+    returned only for purpose=final_measurement, and only once (FR-45)."""
+    with closing(connect(DB_PATH)) as conn:
+        try:
+            variant = get_variant(conn, variant_id, purpose=purpose or "unspecified")
+        except HeldOutVariantError as exc:
+            raise HTTPException(403, str(exc)) from exc
+    if variant is None:
+        raise HTTPException(404, "Variant not found.")
+    return variant
+
+
+@app.put("/procedure-variants/{variant_id}")
+def update_procedure_variant(variant_id: int, body: dict):
+    """Edit a variant's content; refused once it is locked (FR-23)."""
+    with closing(connect(DB_PATH)) as conn:
+        try:
+            update_variant(conn, variant_id, body.get("content", ""))
+        except KeyError as exc:
+            raise HTTPException(404, "Variant not found.") from exc
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+    return {"id": variant_id, "status": "updated"}
+
+
+@app.post("/procedure-variants/{variant_id}/lock")
+def lock_procedure_variant(variant_id: int):
+    """Lock a variant: its content can no longer be edited (FR-23)."""
+    with closing(connect(DB_PATH)) as conn:
+        if not any(v["id"] == variant_id for v in list_variants(conn)):
+            raise HTTPException(404, "Variant not found.")
+        lock_variant(conn, variant_id)
+    return {"id": variant_id, "status": "locked"}
+
+
+@app.get("/procedure-variants/{variant_id}/access-log")
+def procedure_variant_access_log(variant_id: int):
+    """Access audit for one variant: every held-out access attempt (FR-23)."""
+    with closing(connect(DB_PATH)) as conn:
+        if not any(v["id"] == variant_id for v in list_variants(conn)):
+            raise HTTPException(404, "Variant not found.")
+        return list_variant_access(conn, variant_id)
 

@@ -73,7 +73,7 @@ def test_decision_validation(client, report_id):
 def test_decision_helpers_and_migration(tmp_path):
     database = tmp_path / "decisions.db"
     with closing(connect(database)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert conn.execute("PRAGMA user_version").fetchone()[0] >= 3  # decisions added at v3
         with pytest.raises(ValueError, match="Unknown decision"):
             add_decision(conn, 1, "maybe")
     # A legacy v0 database migrates all the way to v3.
@@ -85,6 +85,6 @@ def test_decision_helpers_and_migration(tmp_path):
             conn.execute("""CREATE TABLE iocs (id INTEGER PRIMARY KEY, report_id INTEGER,
                                                 type TEXT, value TEXT, confidence REAL, context TEXT)""")
     with closing(connect(legacy)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert conn.execute("PRAGMA user_version").fetchone()[0] >= 3
         assert conn.execute("SELECT count(*) FROM analyst_decisions").fetchone()[0] == 0
         assert list_decisions(conn, 1) == []

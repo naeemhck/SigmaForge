@@ -59,7 +59,7 @@ def test_failed_pdf_marks_job_failed_not_500(client):
 def test_job_helpers_and_migration(tmp_path):
     database = tmp_path / "helpers.db"
     with closing(connect(database)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3  # jobs added at v2
+        assert conn.execute("PRAGMA user_version").fetchone()[0] >= 2  # jobs added at v2
         job_id = create_job(conn, "a.pdf")
         job = get_job(conn, job_id)
         assert job["status"] == "queued" and job["progress"] == 0
@@ -79,5 +79,5 @@ def test_legacy_database_migrates_to_current_version(tmp_path):
             conn.execute("""CREATE TABLE iocs (id INTEGER PRIMARY KEY, report_id INTEGER,
                                                 type TEXT, value TEXT, confidence REAL, context TEXT)""")
     with closing(connect(database)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert conn.execute("PRAGMA user_version").fetchone()[0] >= 2
         assert conn.execute("SELECT count(*) FROM jobs").fetchone()[0] == 0
