@@ -260,12 +260,54 @@ function renderRecords(body,key) {
         el('p', (item.source_page ? 'Page ' + item.source_page + ' · ' : '') + item.method.replaceAll('_',' ') + ' · Confidence ' + item.confidence.toFixed(2)),
         el('p',item.source_sentence));
     } else {
-      info.append(el('summary',item.title),el('p',item.description),el('pre',JSON.stringify(item,null,2)));
+      // FR-31: syntax-highlighted YAML plus class, lifecycle and quality badges.
+      // Lifecycle is honestly "Generated" only: no rule has moved past generation
+      // yet (lifecycle transitions arrive with M7). Quality is "Not scored yet":
+      // scoring is FR-38, deferred, so no score is invented here.
+      const badges = box('rule-badges',
+        el('span', 'Class: ' + (item.rule_class === 'ioc_based' ? 'IOC-based' : (item.rule_class || 'IOC-based')), 'badge'),
+        el('span', 'Lifecycle: Generated', 'badge'),
+        el('span', 'Quality: Not scored yet', 'badge'));
+      info.append(el('summary',item.title), el('p',item.description), badges, highlightYaml(item.yaml ?? ''));
     }
     list.append(info);
   }
   if (!items.length) list.append(el('p',mapping ? 'No technique candidates were extracted.' : 'No draft rules met the generation criteria.','empty'));
   section.append(list); body.append(section);
+}
+// Dependency-free YAML highlighting (FR-31): keys, quoted strings, numbers,
+// booleans and comments get spans; everything else stays plain text.
+function yamlTokens(line) {
+  const tokens = [];
+  const key = line.match(/^(\s*[\w][\w -]*)(:)(.*)$/);
+  let rest = line;
+  if (key) {
+    tokens.push({text: key[1], cls: 'yaml-key'});
+    tokens.push({text: ':', cls: null});
+    rest = key[3];
+  }
+  const pattern = /( #.*$|^\s*#.*$)|("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|\b(true|false|null)\b|\b(\d[\d._]*)\b/g;
+  let last = 0, match;
+  while ((match = pattern.exec(rest))) {
+    if (match.index > last) tokens.push({text: rest.slice(last, match.index), cls: null});
+    if (match[1]) tokens.push({text: match[1], cls: 'yaml-comment'});
+    else if (match[2]) tokens.push({text: match[2], cls: 'yaml-string'});
+    else if (match[3]) tokens.push({text: match[3], cls: 'yaml-bool'});
+    else tokens.push({text: match[4], cls: 'yaml-number'});
+    last = match.index + match[0].length;
+  }
+  if (last < rest.length) tokens.push({text: rest.slice(last), cls: null});
+  return tokens;
+}
+function highlightYaml(text) {
+  const pre = el('pre', null, 'rule-yaml');
+  for (const line of String(text ?? '').split('\n')) {
+    for (const token of yamlTokens(line)) {
+      pre.append(token.cls ? el('span', token.text, token.cls) : document.createTextNode(token.text));
+    }
+    pre.append(document.createTextNode('\n'));
+  }
+  return pre;
 }
 function renderText(body) {
   const r = state.report;

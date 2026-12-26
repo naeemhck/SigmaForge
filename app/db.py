@@ -158,9 +158,20 @@ def read_report(conn, report_id):
         "techniques": [dict(t) for t in conn.execute(
             """SELECT technique_id,technique_name,confidence,method,source_sentence,source_page
                FROM techniques WHERE report_id=? ORDER BY confidence DESC,technique_id""", (report_id,))],
-        "rules": [yaml.safe_load(t[0]) for t in conn.execute(
-            "SELECT rule_yaml FROM rules WHERE report_id=? ORDER BY id", (report_id,))],
+        "rules": [rule_dict(t[0], t[1]) for t in conn.execute(
+            "SELECT rule_yaml, rule_class FROM rules WHERE report_id=? ORDER BY id", (report_id,))],
     }
+
+
+def rule_dict(rule_yaml_text, rule_class):
+    """One stored Sigma rule: the parsed rule plus its raw YAML text and class,
+    so the dashboard can show syntax-highlighted YAML (FR-31)."""
+    import yaml
+
+    rule = yaml.safe_load(rule_yaml_text)
+    rule["yaml"] = rule_yaml_text
+    rule["rule_class"] = rule_class
+    return rule
 
 
 def create_job(conn, filename: str) -> int:
