@@ -260,12 +260,107 @@ function renderRecords(body,key) {
         el('p', (item.source_page ? 'Page ' + item.source_page + ' · ' : '') + item.method.replaceAll('_',' ') + ' · Confidence ' + item.confidence.toFixed(2)),
         el('p',item.source_sentence));
     } else {
-      info.append(el('summary',item.title),el('p',item.description),el('pre',JSON.stringify(item,null,2)));
+      // FR-31: syntax-highlighted YAML plus class, lifecycle and quality badges.
+      // Lifecycle is honestly "Generated" only: no rule has moved past generation
+      // yet (lifecycle transitions arrive with M7). Quality is "Not scored yet":
+      // scoring is FR-38, deferred, so no score is invented here.
+      const badges = box('rule-badges',
+        el('span', 'Class: ' + (item.rule_class === 'ioc_based' ? 'IOC-based' : (item.rule_class || 'IOC-based')), 'badge'),
+        el('span', 'Lifecycle: Generated', 'badge'),
+        el('span', 'Quality: Not scored yet', 'badge'));
+      info.append(el('summary',item.title), el('p',item.description), badges, highlightYaml(item.yaml ?? ''), reviewControls(item));
     }
     list.append(info);
   }
   if (!items.length) list.append(el('p',mapping ? 'No technique candidates were extracted.' : 'No draft rules met the generation criteria.','empty'));
   section.append(list); body.append(section);
+  if (!mapping) {
+    // FR-34: decision history for this report, filled in live.
+    const history = panel('Review decisions');
+    history.append(box('decision-history'));
+    body.append(history);
+    refreshDecisions();
+  }
+}
+// FR-34: five review controls per rule; the comment is persisted with the
+// decision. Re-Test and Rollback are recorded for audit but honestly report
+// that execution is not available yet (FR-45/FR-41, deferred).
+function reviewControls(rule) {
+  const wrap = box('review-controls');
+  const comment = el('input');
+  comment.type = 'text'; comment.placeholder = 'Comment (saved with the decision)'; comment.maxLength = 500;
+  comment.setAttribute('aria-label', 'Review comment for ' + rule.title);
+  wrap.append(comment);
+  const labels = {approve: 'Approve', reject: 'Reject', needs_tuning: 'Needs Tuning', retest: 'Re-Test', rollback: 'Rollback'};
+  for (const [decision, label] of Object.entries(labels)) {
+    wrap.append(button(label, 'review-btn', async () => {
+      try {
+        const saved = await request(`/reports/${state.report.id}/decisions`, {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({decision, rule_id: rule.id, rule_title: rule.title, comment: comment.value}),
+        });
+        announce(saved.execution === 'not_available'
+          ? `${label} recorded for “${rule.title}”. Execution is not available yet (FR-45/FR-41, deferred).`
+          : `${label} recorded for “${rule.title}”.`);
+        comment.value = '';
+        refreshDecisions();
+      } catch (err) { announce(err.message, true); }
+    }));
+  }
+  return wrap;
+}
+async function refreshDecisions() {
+  const host = document.querySelector('.decision-history');
+  if (!host || !state.report) return;
+  try {
+    const decisions = await request(`/reports/${state.report.id}/decisions`);
+    host.replaceChildren();
+    if (!decisions.length) {
+      host.append(el('p', 'No review decisions yet.', 'empty'));
+      return;
+    }
+    const labels = {approve: 'Approved', reject: 'Rejected', needs_tuning: 'Needs tuning', retest: 'Re-Test requested', rollback: 'Rollback requested'};
+    for (const d of decisions) {
+      const row = box('decision-row');
+      row.append(el('span', (labels[d.decision] || d.decision) + (d.rule_title ? ' · ' + d.rule_title : ''), 'decision-label'));
+      row.append(el('p', (d.comment || 'No comment.') + ' — ' + d.analyst + ' · ' + d.created_at));
+      host.append(row);
+    }
+  } catch (err) { host.replaceChildren(el('p', err.message, 'empty error')); }
+}
+// Dependency-free YAML highlighting (FR-31): keys, quoted strings, numbers,
+// booleans and comments get spans; everything else stays plain text.
+function yamlTokens(line) {
+  const tokens = [];
+  const key = line.match(/^(\s*[\w][\w -]*)(:)(.*)$/);
+  let rest = line;
+  if (key) {
+    tokens.push({text: key[1], cls: 'yaml-key'});
+    tokens.push({text: ':', cls: null});
+    rest = key[3];
+  }
+  const pattern = /( #.*$|^\s*#.*$)|("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|\b(true|false|null)\b|\b(\d[\d._]*)\b/g;
+  let last = 0, match;
+  while ((match = pattern.exec(rest))) {
+    if (match.index > last) tokens.push({text: rest.slice(last, match.index), cls: null});
+    if (match[1]) tokens.push({text: match[1], cls: 'yaml-comment'});
+    else if (match[2]) tokens.push({text: match[2], cls: 'yaml-string'});
+    else if (match[3]) tokens.push({text: match[3], cls: 'yaml-bool'});
+    else tokens.push({text: match[4], cls: 'yaml-number'});
+    last = match.index + match[0].length;
+  }
+  if (last < rest.length) tokens.push({text: rest.slice(last), cls: null});
+  return tokens;
+}
+function highlightYaml(text) {
+  const pre = el('pre', null, 'rule-yaml');
+  for (const line of String(text ?? '').split('\n')) {
+    for (const token of yamlTokens(line)) {
+      pre.append(token.cls ? el('span', token.text, token.cls) : document.createTextNode(token.text));
+    }
+    pre.append(document.createTextNode('\n'));
+  }
+  return pre;
 }
 function renderText(body) {
   const r = state.report;
@@ -279,9 +374,40 @@ function renderText(body) {
   info.append(fields); body.append(box('review',text,info));
 }
 const uploadStatus = document.querySelector('#upload-status');
+const uploadProgress = document.querySelector('#upload-progress');
+async function watchJob(jobId) {
+  // Live progress over server-sent events (FR-28); falls back to polling.
+  if (typeof EventSource === 'undefined') {
+    for (;;) {
+      const job = await request(`/jobs/${jobId}`);
+      uploadProgress.value = job.progress;
+      uploadStatus.textContent = `${job.stage}… ${job.progress}%`;
+      if (job.status === 'done') return job;
+      if (job.status === 'failed') throw new Error(job.error || 'Analysis failed.');
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+  }
+  return new Promise((resolve, reject) => {
+    const source = new EventSource(`/jobs/${jobId}/events`);
+    let finished = false;
+    source.onmessage = evt => {
+      const job = JSON.parse(evt.data);
+      uploadProgress.value = job.progress;
+      uploadStatus.textContent = `${job.stage}… ${job.progress}%`;
+      if (job.status === 'done') { finished = true; source.close(); resolve(job); }
+      if (job.status === 'failed') { finished = true; source.close(); reject(new Error(job.error || 'Analysis failed.')); }
+    };
+    source.addEventListener('timeout', () => { finished = true; source.close(); reject(new Error('Analysis timed out.')); });
+    source.onerror = () => {
+      source.close();
+      if (!finished) reject(new Error('Progress stream closed before the job finished.'));
+    };
+  });
+}
 let submitting = false;
 document.querySelector('#new-report').addEventListener('click',() => {
-  uploadStatus.textContent=''; uploadStatus.className=''; dialog.showModal(); document.querySelector('#pdf').focus();
+  uploadStatus.textContent=''; uploadStatus.className=''; uploadProgress.hidden=true; uploadProgress.value=0;
+  dialog.showModal(); document.querySelector('#pdf').focus();
 });
 for (const id of ['close-upload','cancel-upload']) document.getElementById(id).addEventListener('click',()=>{if(!submitting)dialog.close();});
 dialog.addEventListener('cancel',evt=>{if(submitting)evt.preventDefault();});
@@ -291,13 +417,16 @@ upload.addEventListener('submit',async evt=>{
   submitting=true;
   const buttons = [...dialog.querySelectorAll('button')];
   buttons.forEach(node=>{node.disabled=true;});
-  uploadStatus.className=''; uploadStatus.textContent='Uploading and analysing…';
+  uploadStatus.className=''; uploadStatus.textContent='Uploading…'; uploadProgress.hidden=true;
   try {
     const receipt = await request('/reports/upload',{method:'POST',body:new FormData(upload)});
+    uploadProgress.hidden=false; uploadProgress.value=0;
+    uploadStatus.textContent='Queued… 0%';
+    const job = await watchJob(receipt.job_id);
     upload.reset(); dialog.close();
-    announce(receipt.expired ? 'Report saved. Its publication date is outside the rule generation window.' : 'Report saved.');
+    announce('Report saved.');
     state.reports = await request('/reports');
-    location.hash = 'report-' + receipt.report_id;
+    location.hash = 'report-' + job.report_id;
   } catch(err) {
     if (dialog.open) {uploadStatus.className='error';uploadStatus.textContent=err.message;}
     else announce(err.message,true);

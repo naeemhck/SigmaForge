@@ -1,0 +1,122 @@
+[
+  {
+    "url": "https://app.box.com/index.php?rm=box_download_shared_file&shared_name=t8w9gavaci6jye519zp13tjdicnd7xzu&file_id=f_44250102209",
+    "filename": "Mandiant_APT1_Report.pdf",
+    "sha256": "1b3f3823efbf29735c351791998505a39d8807b0c3599ce1e8c1d5b0fab9843c",
+    "publication_date": "2013-02-18",
+    "title": "Apt1 Exposing One Of China's Cyber Espionage Units",
+    "source": "Mandiant"
+  },
+  {
+    "url": "https://app.box.com/index.php?rm=box_download_shared_file&shared_name=aepgdq5vc2dxd2m9t0ab2v28rtwbhjua&file_id=f_44250836389",
+    "filename": "unveilingthemask_v1.0.pdf",
+    "sha256": "841a01a22501c4be6551f533f70954dc463b54a922804442a50ee352d3c1961d",
+    "publication_date": "2014-02-11",
+    "title": "Unveiling Careto - The Masked Apt",
+    "source": "Kaspersky"
+  },
+  {
+    "url": "https://app.box.com/index.php?rm=box_download_shared_file&shared_name=nrf432kfdk6kadkvbclgykekocn4pzzu&file_id=f_44251361113",
+    "filename": "waterbug-attack-group.pdf",
+    "sha256": "e5233b8c8b34a5e47470dff993fdab253329ebf8fb2596503d92353df237f828",
+    "publication_date": "2015-01-22",
+    "title": "The Waterbug Attack Group",
+    "source": "Symantec"
+  },
+  {
+    "url": "https://app.box.com/index.php?rm=box_download_shared_file&shared_name=igygz8ihex1hok5r1dp215ui0gz1ghwr&file_id=f_59761142185",
+    "filename": "Kaspersky_BlackEnergy-APT-Attacks-in-Ukraine-employ-spearphishing-with-Word-documents(Jan-28-16).pdf",
+    "sha256": "9aa3ae5adff67efa8716085732f159a0fba22277b27c9ca59f05818d343b03a1",
+    "publication_date": "2016-01-28",
+    "title": "BlackEnergy APT Attacks in Ukraine employ spearphishing with Word documents",
+    "source": "Kaspersky"
+  },
+  {
+    "url": "https://app.box.com/index.php?rm=box_download_shared_file&shared_name=bh072li8eyb2daq5cnd88l1lms6ujhgf&file_id=f_138587455401",
+    "filename": "FireEye_APT28-Center-of-Storm(01-11-2017).pdf",
+    "sha256": "ef470c64af491293a4a05a0b706d644f605fa256965b5eb8d26b95461e32fa87",
+    "publication_date": "2017-01-11",
+    "title": "At the Center of the Storm: Russia's APT28 Strategically Evolves its Cyber Operations",
+    "source": "FireEye"
+  },
+  {
+    "url": "https://app.box.com/index.php?rm=box_download_shared_file&shared_name=144qx5sbghcvom6k0ivz77h1t5gbg3d8&file_id=f_309769400684",
+    "filename": "Fireeye_rpt_APT37(02-20-2018).pdf",
+    "sha256": "dec375a162f2e4d4310588d039afcc1c421c92e77a70eda922612b140974a871",
+    "publication_date": "2018-02-20",
+    "title": "APT37 (Reaper): The Overlooked North Korean Actor",
+    "source": "FireEye"
+  },
+  {
+    "url": "https://app.box.com/index.php?rm=box_download_shared_file&shared_name=dtb6vitjf1ytxlemaszvktq12k1pr8ck&file_id=f_525412639883",
+    "filename": "CiscoTalos_SeaTurtle-DNS-hijacking-April(04-17-2019).pdf",
+    "sha256": "ca2e1dd67545cbc9c072dab8e702ed3c2d0f7e75c6d4cadd06075e37be6e2ad8",
+    "publication_date": "2019-04-17",
+    "title": "DNS Hijacking Abuses Trust In Core Internet Service",
+    "source": "Cisco"
+  },
+  {
+    "url": "https://app.box.com/index.php?rm=box_download_shared_file&shared_name=opajzpvg0i3c0gncj3eranvuhdxajckd&file_id=f_1405077407749",
+    "filename": "ESET_Lazarus-supply-chain-attack-SouthKorea(11-16-2020).pdf",
+    "sha256": "029b3a2b8232c14c8f4e0e3d7301a576ad1567e9192ca6351cb70efee34589ed",
+    "publication_date": "2020-11-16",
+    "title": "Lazarus supply-chain attack in South Korea",
+    "source": "ESET"
+  },
+  {
+    "url": "https://app.box.com/index.php?rm=box_download_shared_file&shared_name=v7po0a45ua8rz0vhbb7pnc6gocrs3lfq&file_id=f_856690584314",
+    "filename": "Kaspersky-LuminousMothAPT-Sweeping-attackspdf(07-14-2021).pdf",
+    "sha256": "c246b381b9274802399c2f1fbf43e63e1578679b61cd83f974016826cf9e0833",
+    "publication_date": "2021-07-14",
+    "title": "LuminousMoth APT: Sweeping attacks for the chosen few",
+    "source": "Kaspersky"
+  },
+  {
+    "url": "https://app.box.com/index.php?rm=box_download_shared_file&shared_name=qtqlwejty7xz8wj8osz98webycgo5j9x&file_id=f_858417167252",
+    "filename": "TrendMicro_earth-baku-indo-pacific-countries(08-24-2021).pdf",
+    "sha256": "61b84948ae42fd2108e95e8b0c1d0cac10a6ed03e318e78d39d717bed39d92b6",
+    "publication_date": "2021-08-24",
+    "title": "APT41 Resurfaces as Earth Baku With New Cyberespionage Campaign",
+    "source": "Trend Micro"
+  },
+  {
+    "url": "https://app.box.com/index.php?rm=box_download_shared_file&shared_name=iv0aw805g6rsqt0fqk4rm7wbujl90oev&file_id=f_921491541808",
+    "filename": "MalwareBytes_NorthKoreas-Lazarus-APT-Windows-Update-GitHub(01-27-2022).pdf",
+    "sha256": "b16702a04da4444d303d08cdf9d5cd6e2ed58c52879b3ab0751cd9e39dc83103",
+    "publication_date": "2022-01-27",
+    "title": "North Korea's Lazarus APT leverages Windows Update client, GitHub in latest campaign",
+    "source": "MalwareBytes"
+  },
+  {
+    "url": "https://app.box.com/index.php?rm=box_download_shared_file&shared_name=iygnjm6cv5mwzlry3ct3dtor049ci6pk&file_id=f_934108334789",
+    "filename": "AhnLab_Analysis-Report-of-Kimsuky-Group(01-05-2022).pdf",
+    "sha256": "6d45b5b32067e0e4d54c69ed2c74543cea715da2fca1da416ed2e6fb1e343ea4",
+    "publication_date": "2022-01-05",
+    "title": "Kimsuky Group's APT Attacks (AppleSeed, PebbleDash)",
+    "source": "Ahnlab"
+  },
+  {
+    "url": "https://app.box.com/index.php?rm=box_download_shared_file&shared_name=02999kyg7rhnghwp8v7g1zp8njpmslu3&file_id=f_1163423024232",
+    "filename": "Checkpoint_BlindEagle-Targeting-Ecuador-Sharpened-Tools(01-05-2023).pdf",
+    "sha256": "8164cb715dbbd619ffadac54ec1c93217ce8c24963360281789bbab5c08ce737",
+    "publication_date": "2023-01-05",
+    "title": "BlindEagle Targeting Ecuador With Sharpened Tools",
+    "source": "checkpoint"
+  },
+  {
+    "url": "https://app.box.com/index.php?rm=box_download_shared_file&shared_name=vs8eitue87tx6dvbdwtxjimkg03xf7s4&file_id=f_1152422193956",
+    "filename": "ESET_WinorDLL64-Lazarus-arsenal(02-23-2023).pdf",
+    "sha256": "9eadf0eb93e33d945b7a871662e6886295710018818b035a254c3c9d7e41bd39",
+    "publication_date": "2023-02-23",
+    "title": "WinorDLL64: A backdoor from the vast Lazarus arsenal?",
+    "source": "ESET"
+  },
+  {
+    "url": "https://app.box.com/index.php?rm=box_download_shared_file&shared_name=9us9hqv5o7pnbt748p9g0o6lg3w7vdgo&file_id=f_1154755488192",
+    "filename": "Trendmicro_New-APT34-Malware-Targets-MiddleEast(02-02-2023).pdf",
+    "sha256": "3683cbbe0a4b6f4b114e1a16c5fbfbe97de0fd71158195fdf08c9cc56a28a7f2",
+    "publication_date": "2023-02-02",
+    "title": "New APT34 Malware Targets The Middle East",
+    "source": "Trend Micro"
+  }
+]

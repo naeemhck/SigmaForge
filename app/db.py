@@ -54,7 +54,8 @@ def connect(db_path: Path) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     try:
         conn.execute("PRAGMA foreign_keys = ON")
-        if conn.execute("PRAGMA user_version").fetchone()[0] < 1:
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if version < 1:
             conn.executescript(_SCHEMA)
             with conn:
                 conn.execute("BEGIN IMMEDIATE")
@@ -70,6 +71,53 @@ def connect(db_path: Path) -> sqlite3.Connection:
                                 FROM iocs i JOIN canonical_iocs c ON c.type=i.type AND c.value=i.value
                                 WHERE NOT EXISTS (SELECT 1 FROM ioc_evidence e WHERE e.report_id=i.report_id AND e.indicator_id=c.id)""")
                 conn.execute("PRAGMA user_version = 1")
+            version = 1
+        if version < 2:
+            conn.executescript("""
+CREATE TABLE IF NOT EXISTS jobs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, report_id INTEGER REFERENCES reports(id),
+  filename TEXT NOT NULL, status TEXT NOT NULL, progress INTEGER NOT NULL DEFAULT 0,
+  stage TEXT NOT NULL DEFAULT 'queued', error TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS ix_jobs_status_created ON jobs(status, created_at);
+""")
+            with conn:
+                conn.execute("PRAGMA user_version = 2")
+            version = 2
+        if version < 3:
+            conn.executescript("""
+CREATE TABLE IF NOT EXISTS analyst_decisions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, report_id INTEGER NOT NULL REFERENCES reports(id),
+  rule_id TEXT, rule_title TEXT, decision TEXT NOT NULL, comment TEXT NOT NULL DEFAULT '',
+  analyst TEXT NOT NULL DEFAULT 'analyst',
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS ix_decisions_report ON analyst_decisions(report_id, created_at);
+""")
+            with conn:
+                conn.execute("PRAGMA user_version = 3")
+            version = 3
+        if version < 4:
+            conn.executescript("""
+CREATE TABLE IF NOT EXISTS procedure_variants (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, technique_id TEXT,
+  kind TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'draft', content TEXT NOT NULL DEFAULT '',
+  author TEXT NOT NULL DEFAULT 'analyst',
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+  locked_at TEXT
+);
+CREATE TABLE IF NOT EXISTS variant_access_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, variant_id INTEGER NOT NULL REFERENCES procedure_variants(id),
+  purpose TEXT NOT NULL, allowed INTEGER NOT NULL, accessed_by TEXT NOT NULL DEFAULT 'analyst',
+  accessed_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS ix_variants_kind_status ON procedure_variants(kind, status);
+""")
+            with conn:
+                conn.execute("PRAGMA user_version = 4")
         return conn
     except Exception:
         conn.close()
@@ -143,7 +191,154 @@ def read_report(conn, report_id):
         "techniques": [dict(t) for t in conn.execute(
             """SELECT technique_id,technique_name,confidence,method,source_sentence,source_page
                FROM techniques WHERE report_id=? ORDER BY confidence DESC,technique_id""", (report_id,))],
-        "rules": [yaml.safe_load(t[0]) for t in conn.execute(
-            "SELECT rule_yaml FROM rules WHERE report_id=? ORDER BY id", (report_id,))],
+        "rules": [rule_dict(t[0], t[1]) for t in conn.execute(
+            "SELECT rule_yaml, rule_class FROM rules WHERE report_id=? ORDER BY id", (report_id,))],
     }
+
+
+def rule_dict(rule_yaml_text, rule_class):
+    """One stored Sigma rule: the parsed rule plus its raw YAML text and class,
+    so the dashboard can show syntax-highlighted YAML (FR-31)."""
+    import yaml
+
+    rule = yaml.safe_load(rule_yaml_text)
+    rule["yaml"] = rule_yaml_text
+    rule["rule_class"] = rule_class
+    return rule
+
+
+def create_job(conn, filename: str) -> int:
+    """Create a queued upload job and return its id (FR-2)."""
+    with conn:
+        return conn.execute(
+            "INSERT INTO jobs(filename,status,progress,stage) VALUES(?,'queued',0,'queued')",
+            (filename,)).lastrowid
+
+
+def update_job(conn, job_id: int, *, status=None, progress=None, stage=None, error=None,
+               report_id=None) -> None:
+    """Update a job row; only the supplied fields change (FR-2)."""
+    fields, values = [], []
+    for name, value in (("status", status), ("progress", progress), ("stage", stage),
+                        ("error", error), ("report_id", report_id)):
+        if value is not None:
+            fields.append(f"{name}=?")
+            values.append(value)
+    if not fields:
+        return
+    fields.append("updated_at=strftime('%Y-%m-%dT%H:%M:%SZ', 'now')")
+    with conn:
+        conn.execute(f"UPDATE jobs SET {', '.join(fields)} WHERE id=?", (*values, job_id))
+
+
+def get_job(conn, job_id: int):
+    row = conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+    return dict(row) if row is not None else None
+
+
+def list_jobs(conn, limit=50):
+    return [dict(row) for row in conn.execute(
+        "SELECT * FROM jobs ORDER BY id DESC LIMIT ?", (limit,))]
+
+
+DECISIONS = ("approve", "reject", "needs_tuning", "retest", "rollback")
+
+
+def add_decision(conn, report_id: int, decision: str, *, rule_id=None, rule_title=None,
+                 comment="", analyst="analyst") -> int:
+    """Persist one analyst review decision for audit (FR-34)."""
+    if decision not in DECISIONS:
+        raise ValueError(f"Unknown decision: {decision!r}")
+    with conn:
+        return conn.execute(
+            """INSERT INTO analyst_decisions(report_id, rule_id, rule_title, decision, comment, analyst)
+               VALUES(?,?,?,?,?,?)""",
+            (report_id, rule_id, rule_title, decision, comment, analyst)).lastrowid
+
+
+def list_decisions(conn, report_id: int):
+    return [dict(row) for row in conn.execute(
+        """SELECT id, report_id, rule_id, rule_title, decision, comment, analyst, created_at
+           FROM analyst_decisions WHERE report_id=? ORDER BY id""", (report_id,))]
+
+
+VARIANT_KINDS = ("tuning", "held_out")
+
+
+class HeldOutVariantError(PermissionError):
+    """Raised when a locked held-out variant is read for anything but the single
+    final generalisation measurement (FR-23 / FR-45)."""
+
+
+def create_variant(conn, name: str, kind: str, *, technique_id=None, content="", author="analyst") -> int:
+    """Author one procedure variant (FR-23). No content is ever seeded by the
+    system: variants are human-authored, so this only stores what is given."""
+    if kind not in VARIANT_KINDS:
+        raise ValueError(f"Variant kind must be one of: {', '.join(VARIANT_KINDS)}")
+    with conn:
+        return conn.execute(
+            """INSERT INTO procedure_variants(name, technique_id, kind, content, author)
+               VALUES(?,?,?,?,?)""",
+            (name, technique_id, kind, content, author)).lastrowid
+
+
+def _log_variant_access(conn, variant_id: int, purpose: str, allowed: bool, accessed_by="analyst") -> None:
+    with conn:
+        conn.execute("INSERT INTO variant_access_log(variant_id, purpose, allowed, accessed_by) VALUES(?,?,?,?)",
+                     (variant_id, purpose, 1 if allowed else 0, accessed_by))
+
+
+def get_variant(conn, variant_id: int, *, purpose: str, accessed_by="analyst"):
+    """Read a variant's content behind the FR-23 guard. Tuning variants are
+    readable for generation/tuning. A held-out variant may be read ONLY with
+    purpose='final_measurement' and ONLY ONCE (FR-45: measured exactly once);
+    every held-out access attempt, allowed or denied, is written to the audit log."""
+    row = conn.execute("SELECT * FROM procedure_variants WHERE id=?", (variant_id,)).fetchone()
+    if row is None:
+        return None
+    variant = dict(row)
+    if variant["kind"] == "held_out":
+        if purpose != "final_measurement":
+            _log_variant_access(conn, variant_id, purpose, False, accessed_by)
+            raise HeldOutVariantError("Held-out variant is withheld from generation and tuning.")
+        already = conn.execute(
+            "SELECT count(*) FROM variant_access_log WHERE variant_id=? AND purpose='final_measurement' AND allowed=1",
+            (variant_id,)).fetchone()[0]
+        if already:
+            _log_variant_access(conn, variant_id, purpose, False, accessed_by)
+            raise HeldOutVariantError("Held-out variant has already been measured once (FR-45).")
+        _log_variant_access(conn, variant_id, purpose, True, accessed_by)
+    return variant
+
+
+def update_variant(conn, variant_id: int, content: str) -> None:
+    """Edit a variant's content. Refused once the variant is locked (FR-23)."""
+    row = conn.execute("SELECT status FROM procedure_variants WHERE id=?", (variant_id,)).fetchone()
+    if row is None:
+        raise KeyError(variant_id)
+    if row["status"] == "locked":
+        raise ValueError("Locked variants cannot be edited.")
+    with conn:
+        conn.execute("UPDATE procedure_variants SET content=?, updated_at=strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id=?",
+                     (content, variant_id))
+
+
+def lock_variant(conn, variant_id: int) -> None:
+    with conn:
+        conn.execute("UPDATE procedure_variants SET status='locked', locked_at=strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id=?",
+                     (variant_id,))
+
+
+def list_variants(conn):
+    """Metadata only: content is never listed, so a locked held-out variant
+    cannot leak through a list call (FR-23)."""
+    return [dict(row) for row in conn.execute(
+        """SELECT id, name, technique_id, kind, status, author, created_at, updated_at, locked_at
+           FROM procedure_variants ORDER BY id""")]
+
+
+def list_variant_access(conn, variant_id: int):
+    return [dict(row) for row in conn.execute(
+        """SELECT id, variant_id, purpose, allowed, accessed_by, accessed_at
+           FROM variant_access_log WHERE variant_id=? ORDER BY id""", (variant_id,))]
 

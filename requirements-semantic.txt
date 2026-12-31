@@ -1,0 +1,15 @@
+# Optional extra: semantic similarity for FR-9 (all-MiniLM-L6-v2).
+#
+# torch's PyPI wheel is ~550 MB and stalls on slow links; the CPU wheel
+# from the PyTorch index (~190 MB) is the install route that works here.
+# Install with:
+#   pip install -r requirements-semantic.txt
+# Then download the model once and point SIGMAFORGE_MODEL_PATH at the
+# snapshot directory:
+#   python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('sentence-transformers/all-MiniLM-L6-v2')"
+# Without a model the mapper degrades to dictionary-only (tested in
+# test_fr9_techniques.py); with one, mappings with >= 2 keyword hits are
+# scored semantically as well.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.16.0+cpu
+sentence-transformers==6.3.0

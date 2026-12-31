@@ -1,0 +1,42 @@
+[
+  {
+    "url": "https://app.box.com/index.php?rm=box_download_shared_file&shared_name=7zh1da1jvdytf6x68glxex92i863ep5l&file_id=f_1608600059569",
+    "filename": "Cyble_OperationShadowCat-Targeting-Indian-Political-Observers(07-24-2024).pdf",
+    "sha256": "e19d77dd0a8eb148c14f3ed178229d1f3fac6161a61c243cc50453fbac1beb55",
+    "publication_date": "2024-07-24",
+    "title": "Operation ShadowCat: Targeting Indian Political Observers via a Stealthy RAT",
+    "source": "cyble"
+  },
+  {
+    "url": "https://app.box.com/index.php?rm=box_download_shared_file&shared_name=koq21d7ksa28pr3oyq0cbyo1gdbho2u3&file_id=f_923305499855",
+    "filename": "CISA_AA22-011A_TLP-WHITE_01-10-22_v1(01-11-2022).pdf",
+    "sha256": "1204d58fd1995d1eaa137887e5d11bb41fa91b60d3fc105d45379a3ac582094f",
+    "publication_date": "2022-01-11",
+    "title": "Understanding and Mitigating Russian State-Sponsored Cyber Threats to U.S. Critical Infrastructure",
+    "source": "cisa"
+  },
+  {
+    "url": "https://app.box.com/index.php?rm=box_download_shared_file&shared_name=ujm0zncu4yslx1tvu6aes0qzm5nhvjyg&file_id=f_724259225030",
+    "filename": "Kaspersky_Transparent-Tribe-Evolution-analysis-part1(08-20-2020).pdf",
+    "sha256": "54267e81405031e83a39e2411dd0b409ba084fcea57ca4f364877bd7977f5327",
+    "publication_date": "2020-08-20",
+    "title": "Transparent Tribe: Evolution analysis, part 1",
+    "source": "Kaspersky"
+  },
+  {
+    "url": "https://app.box.com/index.php?rm=box_download_shared_file&shared_name=s41gyec3zirgpgysovuhc2dj065ecrdy&file_id=f_524566420366",
+    "filename": "Kaspersky_Chafer-Remexi-Iran-diplomatic(01-30-2019).pdf",
+    "sha256": "2be2bb64f2c282af5e693c795f8396470de6b8c59c379970d2b284a26fd3cb5c",
+    "publication_date": "2019-01-30",
+    "title": "Chafer used Remexi malware to spy on Iran-based foreign diplomatic entities",
+    "source": "Kaspersky"
+  },
+  {
+    "url": "https://app.box.com/index.php?rm=box_download_shared_file&shared_name=ppyx56ezndrsoc9n1ju68z4c86d6t093&file_id=f_1154763501817",
+    "filename": "Group-ib_DarkPink(01-11-2023).pdf",
+    "sha256": "521fac43f68ecf5ada28bf42855ff564e481cabf4ebf61623302087ef05eead8",
+    "publication_date": "2023-01-11",
+    "title": "Dark Pink: New APT hitting Asia-Pacific, Europe that goes deeper and darker",
+    "source": "Group-ib"
+  }
+]

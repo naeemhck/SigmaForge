@@ -1,0 +1,476 @@
+{
+  "provenance": {
+    "source": "MITRE Center for Threat-Informed Defense, Sightings Ecosystem v2.0",
+    "published_top15": "MITRE Center for Threat-Informed Defense, Sightings Ecosystem v2.0, Top 15 Techniques (Aug 2021 - Sep 2023, 1.6M+ sightings), https://center-for-threat-informed-defense.github.io/sightings_ecosystem/key-results/",
+    "dataset": "MITRE CTID Sightings Ecosystem v2.0 public dataset, sightings_v2_public.csv, https://center-for-threat-informed-defense.github.io/sightings_ecosystem/sightings_v2_public.csv",
+    "dataset_sha256": "a2e9c1631684c3185735a323cf0a737d83fc385f1e7aeff823fee69763bb2641",
+    "attack_version": "MITRE ATT&CK v18.0",
+    "attack_source": "MITRE ATT&CK v18.0 enterprise-attack.json, release 2025-10-28, https://github.com/mitre-attack/attack-stix-data/releases/download/v18.0/enterprise-attack.json",
+    "attack_sha256": "ff94838b09edfe7d59eec1cd7af0a1e229c4bc0ae0bdfa98ad170aeec9c3e272",
+    "method": "Ranks 1-15 verbatim from the published Sightings v2.0 top 15. Ranks 16-30 are the next most-observed parent techniques in the public dataset within the published window 2021-08-01..2023-09-30, sub-techniques rolled up to parents, legacy T1064/T1086 normalised to T1059, excluding the published 15, keeping only techniques active in ATT&CK v18.0 (T1099 and T1143 skipped as deprecated in v18.0; their behaviour is covered by parents T1070 and T1564, already ranks 5 and 7). Keywords curated by hand from the ATT&CK v18.0 technique names, descriptions and documented procedure examples only (SDS FE-2).",
+    "deviation": "SRS v1.4 / SDS CON-4 cite the Red Canary 2025 Threat Detection Report as the source of the thirty; that report publishes a top TEN list only (p. 58), so no thirty exists there to freeze. Per Naeem's Dec 31 2026 decision the thirty is kept and re-sourced here to the MITRE Sightings Ecosystem v2.0 (Red Canary contributed sightings data to it). Supervisor to confirm the re-sourcing at the SDS review.",
+    "frozen": "2026-12-31"
+  },
+  "techniques": [
+    {
+      "rank": 1,
+      "technique_id": "T1059",
+      "name": "Command and Scripting Interpreter",
+      "sightings_count": 500499,
+      "rank_basis": "published_top15",
+      "keywords": [
+        "powershell",
+        "invoke-expression",
+        "downloadstring",
+        "encodedcommand",
+        "cmd.exe",
+        "cmd /c",
+        "wscript",
+        "cscript",
+        "vbscript",
+        "bash",
+        "command shell",
+        "-enc"
+      ]
+    },
+    {
+      "rank": 2,
+      "technique_id": "T1027",
+      "name": "Obfuscated Files or Information",
+      "sightings_count": 355789,
+      "rank_basis": "published_top15",
+      "keywords": [
+        "obfuscat",
+        "base64",
+        "xor",
+        "string encryption",
+        "packer",
+        "software packing",
+        "code transformation",
+        "encoded"
+      ]
+    },
+    {
+      "rank": 3,
+      "technique_id": "T1105",
+      "name": "Ingress Tool Transfer",
+      "sightings_count": 348303,
+      "rank_basis": "published_top15",
+      "keywords": [
+        "download",
+        "curl",
+        "certutil",
+        "bitsadmin",
+        "invoke-webrequest",
+        "wget",
+        "downloaded additional"
+      ]
+    },
+    {
+      "rank": 4,
+      "technique_id": "T1112",
+      "name": "Modify Registry",
+      "sightings_count": 30696,
+      "rank_basis": "published_top15",
+      "keywords": [
+        "registry key",
+        "registry keys",
+        "registry value",
+        "reg add",
+        "regedit",
+        "hkey",
+        "modify registry"
+      ]
+    },
+    {
+      "rank": 5,
+      "technique_id": "T1070",
+      "name": "Indicator Removal",
+      "sightings_count": 9456,
+      "rank_basis": "published_top15",
+      "keywords": [
+        "clear log",
+        "delete log",
+        "event log",
+        "vssadmin",
+        "wevtutil",
+        "timestomp",
+        "remove evidence",
+        "delete shadow cop"
+      ]
+    },
+    {
+      "rank": 6,
+      "technique_id": "T1204",
+      "name": "User Execution",
+      "sightings_count": 19904,
+      "rank_basis": "published_top15",
+      "keywords": [
+        "user execution",
+        "opened the attachment",
+        "malicious attachment",
+        "execute malicious",
+        "malicious document"
+      ]
+    },
+    {
+      "rank": 7,
+      "technique_id": "T1564",
+      "name": "Hide Artifacts",
+      "sightings_count": 11444,
+      "rank_basis": "published_top15",
+      "keywords": [
+        "hidden file",
+        "hidden files",
+        "hidden window",
+        "hide artifact",
+        "hidden director",
+        "hidden registry",
+        "hidden account",
+        "rootkit"
+      ]
+    },
+    {
+      "rank": 8,
+      "technique_id": "T1055",
+      "name": "Process Injection",
+      "sightings_count": 34907,
+      "rank_basis": "published_top15",
+      "keywords": [
+        "process injection",
+        "inject",
+        "hollowing",
+        "reflective load",
+        "inject into"
+      ]
+    },
+    {
+      "rank": 9,
+      "technique_id": "T1003",
+      "name": "OS Credential Dumping",
+      "sightings_count": 37151,
+      "rank_basis": "published_top15",
+      "keywords": [
+        "mimikatz",
+        "lsass",
+        "credential dump",
+        "dump credentials",
+        "credential material",
+        "ntds.dit",
+        "sekurlsa"
+      ]
+    },
+    {
+      "rank": 10,
+      "technique_id": "T1021",
+      "name": "Remote Services",
+      "sightings_count": 28204,
+      "rank_basis": "published_top15",
+      "keywords": [
+        "remote desktop",
+        "rdp",
+        "ssh",
+        "telnet",
+        "vnc",
+        "psexec",
+        "remote service"
+      ]
+    },
+    {
+      "rank": 11,
+      "technique_id": "T1486",
+      "name": "Data Encrypted for Impact",
+      "sightings_count": 32371,
+      "rank_basis": "published_top15",
+      "keywords": [
+        "ransomware",
+        "ransom note",
+        "encrypt files",
+        "encrypted files",
+        "decryption key",
+        "encrypt data"
+      ]
+    },
+    {
+      "rank": 12,
+      "technique_id": "T1091",
+      "name": "Replication Through Removable Media",
+      "sightings_count": 6832,
+      "rank_basis": "published_top15",
+      "keywords": [
+        "removable media",
+        "autorun",
+        "usb stick",
+        "removable drive",
+        "usb drive",
+        "air-gapped"
+      ]
+    },
+    {
+      "rank": 13,
+      "technique_id": "T1082",
+      "name": "System Information Discovery",
+      "sightings_count": 26456,
+      "rank_basis": "published_top15",
+      "keywords": [
+        "systeminfo",
+        "system information",
+        "os version",
+        "hostname",
+        "operating system version",
+        "computer name"
+      ]
+    },
+    {
+      "rank": 14,
+      "technique_id": "T1047",
+      "name": "Windows Management Instrumentation",
+      "sightings_count": 164354,
+      "rank_basis": "published_top15",
+      "keywords": [
+        "wmi",
+        "wmic.exe",
+        "windows management instrumentation",
+        "wmi query",
+        "win32_"
+      ]
+    },
+    {
+      "rank": 15,
+      "technique_id": "T1562",
+      "name": "Impair Defenses",
+      "sightings_count": 11214,
+      "rank_basis": "published_top15",
+      "keywords": [
+        "disable antivirus",
+        "disable defender",
+        "impair defense",
+        "disable edr",
+        "disable firewall",
+        "bypass endpoint",
+        "disable windows defender"
+      ]
+    },
+    {
+      "rank": 16,
+      "technique_id": "T1053",
+      "name": "Scheduled Task/Job",
+      "sightings_count": 30111,
+      "rank_basis": "computed_extension",
+      "keywords": [
+        "scheduled task",
+        "schtasks",
+        "task scheduler",
+        "cron job",
+        "scheduled job"
+      ]
+    },
+    {
+      "rank": 17,
+      "technique_id": "T1496",
+      "name": "Resource Hijacking",
+      "sightings_count": 25579,
+      "rank_basis": "computed_extension",
+      "keywords": [
+        "cryptojacking",
+        "crypto mining",
+        "mine cryptocurrency",
+        "cryptominer",
+        "xmrig",
+        "mining pool"
+      ]
+    },
+    {
+      "rank": 18,
+      "technique_id": "T1036",
+      "name": "Masquerading",
+      "sightings_count": 20455,
+      "rank_basis": "computed_extension",
+      "keywords": [
+        "masquerad",
+        "renamed",
+        "spoof",
+        "disguised as",
+        "masquerading as"
+      ]
+    },
+    {
+      "rank": 19,
+      "technique_id": "T1497",
+      "name": "Virtualization/Sandbox Evasion",
+      "sightings_count": 15399,
+      "rank_basis": "computed_extension",
+      "keywords": [
+        "sandbox evasion",
+        "anti-sandbox",
+        "anti-virtualization",
+        "sandbox",
+        "virtual machine",
+        "anti-emulation"
+      ]
+    },
+    {
+      "rank": 20,
+      "technique_id": "T1018",
+      "name": "Remote System Discovery",
+      "sightings_count": 12998,
+      "rank_basis": "computed_extension",
+      "keywords": [
+        "net view",
+        "nmap",
+        "masscan",
+        "arp cache",
+        "remote system discovery",
+        "enumerate ip"
+      ]
+    },
+    {
+      "rank": 21,
+      "technique_id": "T1218",
+      "name": "System Binary Proxy Execution",
+      "sightings_count": 12878,
+      "rank_basis": "computed_extension",
+      "keywords": [
+        "lolbin",
+        "living off the land",
+        "rundll32",
+        "mshta",
+        "regsvr32",
+        "wuauclt",
+        "proxy execution"
+      ]
+    },
+    {
+      "rank": 22,
+      "technique_id": "T1547",
+      "name": "Boot or Logon Autostart Execution",
+      "sightings_count": 12514,
+      "rank_basis": "computed_extension",
+      "keywords": [
+        "run key",
+        "run\\",
+        "currentversion\\run",
+        "startup folder",
+        "autorun",
+        "persistence",
+        "autostart",
+        "runonce"
+      ]
+    },
+    {
+      "rank": 23,
+      "technique_id": "T1071",
+      "name": "Application Layer Protocol",
+      "sightings_count": 11443,
+      "rank_basis": "computed_extension",
+      "keywords": [
+        "c2 server",
+        "beacon",
+        "command and control",
+        "c2 communication",
+        "c2 channel"
+      ]
+    },
+    {
+      "rank": 24,
+      "technique_id": "T1546",
+      "name": "Event Triggered Execution",
+      "sightings_count": 11393,
+      "rank_basis": "computed_extension",
+      "keywords": [
+        "event triggered",
+        "wmi event",
+        "event subscription",
+        "trigger execution",
+        "image file execution options"
+      ]
+    },
+    {
+      "rank": 25,
+      "technique_id": "T1489",
+      "name": "Service Stop",
+      "sightings_count": 10824,
+      "rank_basis": "computed_extension",
+      "keywords": [
+        "stop service",
+        "disable service",
+        "service stop",
+        "net stop",
+        "sc stop",
+        "terminate service"
+      ]
+    },
+    {
+      "rank": 26,
+      "technique_id": "T1005",
+      "name": "Data from Local System",
+      "sightings_count": 10348,
+      "rank_basis": "computed_extension",
+      "keywords": [
+        "collect",
+        "exfiltrate",
+        "steal",
+        "gather data",
+        "local system"
+      ]
+    },
+    {
+      "rank": 27,
+      "technique_id": "T1056",
+      "name": "Input Capture",
+      "sightings_count": 8201,
+      "rank_basis": "computed_extension",
+      "keywords": [
+        "keylogger",
+        "keystroke",
+        "keylog",
+        "input capture",
+        "credential harvesting",
+        "capture credentials"
+      ]
+    },
+    {
+      "rank": 28,
+      "technique_id": "T1057",
+      "name": "Process Discovery",
+      "sightings_count": 5431,
+      "rank_basis": "computed_extension",
+      "keywords": [
+        "tasklist",
+        "get-process",
+        "process discovery",
+        "running processes",
+        "list of processes",
+        "enumerate processes"
+      ]
+    },
+    {
+      "rank": 29,
+      "technique_id": "T1553",
+      "name": "Subvert Trust Controls",
+      "sightings_count": 5292,
+      "rank_basis": "computed_extension",
+      "keywords": [
+        "code signing certificate",
+        "subvert trust",
+        "mark-of-the-web",
+        "digital certificate",
+        "bypass warning"
+      ]
+    },
+    {
+      "rank": 30,
+      "technique_id": "T1113",
+      "name": "Screen Capture",
+      "sightings_count": 4992,
+      "rank_basis": "computed_extension",
+      "keywords": [
+        "screenshot",
+        "screen capture",
+        "capture screenshot",
+        "copyfromscreen",
+        "take screenshot"
+      ]
+    }
+  ]
+}
