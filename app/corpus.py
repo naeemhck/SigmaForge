@@ -67,7 +67,8 @@ def verify_digest(data: bytes, expected: str) -> None:
         raise ValueError("SHA-256 verification failed. The report was not processed.")
 
 
-def import_entry(entry: dict, database: Path, *, fetch=fetch_pdf):
+def _validate_entry(entry: dict):
+    """Check a manifest entry's fields; return (url, filename, sha256, published, actor)."""
     url = entry["url"]
     if not isinstance(url, str) or not allowed_source(url):
         raise ValueError("Invalid APTnotes archive URL.")
@@ -83,6 +84,23 @@ def import_entry(entry: dict, database: Path, *, fetch=fetch_pdf):
     actor = entry.get("threat_actor")
     if actor and (not isinstance(actor, str) or len(actor) > 120):
         raise ValueError("Threat actor metadata must be a short string.")
+    return url, filename, expected, published, actor
+
+
+def check_entry(entry: dict, *, fetch=fetch_pdf) -> dict:
+    """Verify-only mode (FR-1): download a report and check its SHA-256.
+
+    Nothing is processed or stored; the caller decides what to do with a
+    verified file. Returns a small result dict for the CLI to print.
+    """
+    url, filename, expected, _published, _actor = _validate_entry(entry)
+    contents = fetch(url)
+    verify_digest(contents, expected)
+    return {"filename": filename, "sha256": "ok", "bytes": len(contents), "url": url}
+
+
+def import_entry(entry: dict, database: Path, *, fetch=fetch_pdf):
+    url, filename, expected, published, actor = _validate_entry(entry)
     contents = fetch(url)
     verify_digest(contents, expected)
     return process_report(database, filename, contents, source_url=url, publication_date=published, threat_actor=actor)
@@ -92,6 +110,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path, help="JSON array with URL, filename and SHA-256 per PDF")
     parser.add_argument("--database", type=Path, default=Path(os.getenv("SIGMAFORGE_DB", "data/sigmaforge.db")))
+    parser.add_argument("--check", action="store_true",
+                        help="Verify downloads and SHA-256 digests only; do not process or store reports")
     args = parser.parse_args()
     with args.manifest.open(encoding="utf-8-sig") as stream:
         items = json.load(stream)
@@ -101,7 +121,10 @@ def main():
         try:
             if not isinstance(entry, dict):
                 raise ValueError("Report entries must be JSON objects.")
-            print(json.dumps(import_entry(entry, args.database)))
+            if args.check:
+                print(json.dumps(check_entry(entry)))
+            else:
+                print(json.dumps(import_entry(entry, args.database)))
         except (KeyError, TypeError, OSError, ValueError) as exc:
             parser.exit(1, f"Entry {index}: {exc}\n")
 
