@@ -5,7 +5,7 @@ from contextlib import closing
 from datetime import date
 from pathlib import Path
 
-from .attack import map_techniques
+from .attack import load_threshold, map_techniques
 from .db import connect, save_report
 from .ingestion import extract_text
 from .ioc import extract_iocs
@@ -38,7 +38,8 @@ def process_report(db_path: Path, filename: str, pdf: bytes, *, source_url: str 
     progress("extracting", 30)
     iocs = extract_iocs(report.sentences, report.sentence_pages)
     progress("extracting indicators", 50)
-    techniques = map_techniques(report.sentences, sentence_pages=report.sentence_pages)
+    techniques = map_techniques(report.sentences, sentence_pages=report.sentence_pages,
+                                threshold=load_threshold())
     progress("mapping techniques", 70)
     stale = expired(publication_date, date.today())
     rules = [] if stale else synthesise_ioc_rules(iocs, threshold=IOC_THRESHOLD, techniques=techniques)
