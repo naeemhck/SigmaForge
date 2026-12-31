@@ -80,7 +80,7 @@ def test_unknown_explicit_ids_and_rule_provenance():
     rule = rules[0]
     assert rule["logsource"] == {"category": "dns_query", "product": "windows"}
     assert rule["detection"]["selection"] == {"QueryName": "beacon.example"}
-    assert rule["tags"] == ["attack.t1071.001"]
+    assert rule["tags"] == ["attack.t1071"]
     assert rule["id"] == synthesise_ioc_rules(indicators, techniques=mappings)[0]["id"]
 
 
