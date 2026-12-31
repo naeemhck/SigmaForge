@@ -9,7 +9,10 @@ descriptions and documented procedure examples; nothing is invented here.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+
+import pytest
 
 from app.attack import TECHNIQUES, load_techniques, map_techniques, semantic_similarity
 
@@ -63,10 +66,13 @@ def test_dictionary_maps_parent_techniques():
     found = {item.technique_id: item for item in map_techniques(
         ["The loader used PowerShell to run a payload and created a Run key for persistence.",
          "The malware used certutil to download a second stage and encrypted files."])}
-    assert found["T1059"].method == "dictionary"
-    assert found["T1547"].method == "dictionary"
-    assert found["T1105"].method == "dictionary"
-    assert found["T1486"].method == "dictionary"
+    # Method is "dictionary" without a model and "dictionary+semantic"
+    # where a sentence has >= 2 hits and a model is configured; the
+    # mapping itself must be the same either way.
+    assert found["T1059"].method in ("dictionary", "dictionary+semantic")
+    assert found["T1547"].method in ("dictionary", "dictionary+semantic")
+    assert found["T1105"].method in ("dictionary", "dictionary+semantic")
+    assert found["T1486"].method in ("dictionary", "dictionary+semantic")
     # No technique outside the frozen thirty is ever emitted by the dictionary.
     assert set(found) <= set(TECHNIQUES)
 
@@ -81,12 +87,33 @@ def test_explicit_subtechnique_id_verifies_against_its_parent():
 
 
 def test_semantic_hook_degrades_gracefully_without_a_model(monkeypatch):
-    # No model is installed in this environment (the sentence-transformers
-    # install failed on a network error while downloading torch); the
-    # dictionary path must still work and say so in its method.
+    # With no model path configured the hook returns None and the
+    # dictionary path still works and says so in its method.
     monkeypatch.delenv("SIGMAFORGE_MODEL_PATH", raising=False)
     assert semantic_similarity(
         "PowerShell ran a payload.", "Command and Scripting Interpreter") is None
     found = map_techniques(["The loader used PowerShell to run a payload."])
     assert found[0].technique_id == "T1059"
     assert found[0].method == "dictionary"
+
+
+def test_semantic_hook_scores_with_the_real_model():
+    # Runs only where the model is actually installed; everywhere else it
+    # skips instead of faking a score. Run with:
+    #   SIGMAFORGE_MODEL_PATH=<snapshot dir> pytest -k semantic
+    # (see requirements-semantic.txt for the install route).
+    try:
+        import sentence_transformers  # noqa: F401
+    except ImportError:
+        pytest.skip("sentence-transformers not installed")
+    if not os.getenv("SIGMAFORGE_MODEL_PATH"):
+        pytest.skip("SIGMAFORGE_MODEL_PATH not set (model not downloaded)")
+    found = map_techniques(
+        ["The loader used PowerShell invoke-expression to run a payload."])
+    item = next(entry for entry in found if entry.technique_id == "T1059")
+    assert item.method == "dictionary+semantic"
+    assert item.confidence >= 0.70
+    score = semantic_similarity(
+        "The loader used PowerShell invoke-expression to run a payload.",
+        "Command and Scripting Interpreter")
+    assert score is not None and -1.0 <= score <= 1.0
