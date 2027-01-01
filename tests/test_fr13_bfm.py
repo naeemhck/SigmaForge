@@ -177,6 +177,22 @@ def test_json_round_trip_and_sqlite_storage(tmp_path):
         assert len(list_bfms(conn, 12)) == 2
 
 
+def test_file_name_only_for_executable_basenames_and_no_curly_quote():
+    # A .txt path yields a file.path fact but no file.name fact (a text
+    # file is not an executed image), and trailing curly quotes from the
+    # sentence are not part of the path.
+    sentence = ("The actor wrote the results to "
+                r"C:\WINNT\Temp\1.txt” for later use.")
+    report = _report([sentence])
+    mapping = TechniqueMapping("T1018", "Remote System Discovery", 0.9,
+                               "dictionary", sentence, 1)
+    (bfm,) = build_bfm(report, [mapping], extract_iocs([sentence], [1]))
+    paths = bfm.facts_by_kind("file.path")
+    assert paths and paths[0].value == r"\WINNT\Temp\*.txt"
+    assert "”" not in paths[0].value
+    assert bfm.facts_by_kind("file.name") == []
+
+
 def test_bfm_from_real_pipeline_objects():
     """build_bfm consumes the real extractor / mapper / IOC outputs."""
     report = extract_text(make_pdf())

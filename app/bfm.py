@@ -199,6 +199,9 @@ class BehaviouralFactModel:
 def _generalise_path(value: str) -> str:
     """Parameterise an observed file path: strip the drive, mask the user
     profile segment, and replace the basename with a *.ext pattern."""
+    # Trailing sentence punctuation (including curly quotes) is not part
+    # of the path; the IOC extractor can carry it in the value.
+    value = value.rstrip("”\"'`).,;:")
     path = value.replace("/", "\\")
     path = re.sub(r"^[A-Za-z]:", "", path)
     path = re.sub(r"(?i)\\users\\[^\\]+\\", r"\\Users\\*\\", path)
@@ -208,6 +211,11 @@ def _generalise_path(value: str) -> str:
     elif tail:
         tail = "*"
     return (head + "\\" + tail) if head else tail
+
+
+# Extensions for which a basename is an executable-class fact (file.name
+# / image.name). A .txt or .doc basename is not an executed image.
+_EXECUTABLE_EXTENSIONS = (".exe", ".dll", ".ps1", ".bat", ".vbs", ".scr", ".msi", ".sys")
 
 
 def _tokenise_command_line(sentence: str, image: str) -> list[str] | None:
@@ -344,12 +352,12 @@ def _build_one(report_sha256: str, report_id: int | None, mapping, iocs) -> Beha
         # lowercased by the extractor, but the BFM records what the report
         # named (R2).
         value = ioc.original or ioc.value
-        basename = value.rsplit("\\", 1)[-1].lower()
+        basename = value.rsplit("\\", 1)[-1].lower().rstrip("”\"'`).,;:")
         if image is not None and basename == image.lower():
             # The executed image itself: already covered by process.image.
             continue
         add("file.path", _generalise_path(value), conf=ioc.confidence)
-        if "." in basename:
+        if basename.endswith(_EXECUTABLE_EXTENSIONS):
             add("file.name", "\\" + basename, conf=ioc.confidence)
     for name in executables:
         if image is not None and name.lower() == image.lower():
