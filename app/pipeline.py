@@ -6,7 +6,8 @@ from datetime import date
 from pathlib import Path
 
 from .attack import load_threshold, map_techniques
-from .db import connect, save_report
+from .bfm import build_bfm
+from .db import connect, save_bfms, save_report
 from .ingestion import extract_text
 from .ioc import extract_iocs
 from .synthesis import synthesise_ioc_rules
@@ -44,12 +45,17 @@ def process_report(db_path: Path, filename: str, pdf: bytes, *, source_url: str 
     stale = expired(publication_date, date.today())
     rules = [] if stale else synthesise_ioc_rules(iocs, threshold=IOC_THRESHOLD, techniques=techniques)
     progress("synthesising rules", 85)
+    # FR-13: the BFM is a model of the procedure, not an indicator, so it is
+    # built and stored even for stale reports; rule synthesis stays gated
+    # on expiry (FR-42) and on the IOC path above.
+    bfms = build_bfm(report, techniques, iocs)
     with closing(connect(db_path)) as conn:
         report_id = save_report(conn, filename, report, iocs, techniques, rules, source_url=source_url,
                                 publication_date=publication_date.isoformat() if publication_date else None,
                                 threat_actor=threat_actor)
+        save_bfms(conn, report_id, bfms)
     progress("done", 100)
     return {"report_id": report_id, "sha256": report.sha256, "pages": report.page_count,
             "ioc_count": len(iocs), "technique_count": len(techniques), "rule_count": len(rules),
-            "expired": stale}
+            "expired": stale, "bfm_count": len(bfms)}
 

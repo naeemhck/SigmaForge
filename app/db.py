@@ -118,6 +118,26 @@ CREATE INDEX IF NOT EXISTS ix_variants_kind_status ON procedure_variants(kind, s
 """)
             with conn:
                 conn.execute("PRAGMA user_version = 4")
+            version = 4
+        if version < 5:
+            # FR-13: Behavioural Fact Model storage (BFM schema proposal SS7).
+            conn.executescript("""
+CREATE TABLE IF NOT EXISTS bfms (
+  bfm_id TEXT PRIMARY KEY, report_id INTEGER REFERENCES reports(id),
+  technique_id TEXT, technique_name TEXT, source_sentence TEXT,
+  source_page INTEGER, logsource TEXT, schema_version TEXT,
+  bfm_json TEXT, built_at TEXT
+);
+CREATE TABLE IF NOT EXISTS bfm_facts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, bfm_id TEXT NOT NULL REFERENCES bfms(bfm_id),
+  kind TEXT, sigma_field TEXT, value TEXT, specificity TEXT, confidence REAL,
+  source_sentence TEXT, source_page INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_bfms_report ON bfms(report_id);
+CREATE INDEX IF NOT EXISTS ix_bfm_facts_bfm ON bfm_facts(bfm_id);
+""")
+            with conn:
+                conn.execute("PRAGMA user_version = 5")
         return conn
     except Exception:
         conn.close()
@@ -205,6 +225,55 @@ def rule_dict(rule_yaml_text, rule_class):
     rule["yaml"] = rule_yaml_text
     rule["rule_class"] = rule_class
     return rule
+
+
+def save_bfms(conn, report_id: int, bfms) -> None:
+    """Persist Behavioural Fact Models for one report (FR-13).
+
+    Re-serialises each BFM with the real report_id (build_bfm runs before
+    the report row exists, so its report_id may be None). Rebuilding the
+    same procedure yields the same bfm_id, so re-imports replace in place.
+    """
+    import json as _json
+
+    from .bfm import BehaviouralFactModel
+
+    with conn:
+        for bfm in bfms:
+            if not isinstance(bfm, BehaviouralFactModel):
+                raise TypeError("save_bfms expects BehaviouralFactModel objects")
+            bfm.report_id = report_id
+            payload = bfm.to_json()
+            conn.execute(
+                """INSERT INTO bfms(bfm_id,report_id,technique_id,technique_name,source_sentence,
+                                    source_page,logsource,schema_version,bfm_json,built_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?)
+                   ON CONFLICT(bfm_id) DO UPDATE SET report_id=excluded.report_id,
+                     technique_id=excluded.technique_id, technique_name=excluded.technique_name,
+                     source_sentence=excluded.source_sentence, source_page=excluded.source_page,
+                     logsource=excluded.logsource, schema_version=excluded.schema_version,
+                     bfm_json=excluded.bfm_json, built_at=excluded.built_at""",
+                (bfm.bfm_id, report_id, bfm.technique_id, bfm.technique_name,
+                 bfm.source_sentence, bfm.source_page, bfm.logsource,
+                 bfm.schema_version, _json.dumps(payload, ensure_ascii=False), bfm.built_at))
+            conn.execute("DELETE FROM bfm_facts WHERE bfm_id=?", (bfm.bfm_id,))
+            conn.executemany(
+                """INSERT INTO bfm_facts(bfm_id,kind,sigma_field,value,specificity,confidence,
+                                         source_sentence,source_page)
+                   VALUES(?,?,?,?,?,?,?,?)""",
+                [(bfm.bfm_id, fact.kind, fact.sigma_field,
+                  _json.dumps(fact.value, ensure_ascii=False) if isinstance(fact.value, dict) else fact.value,
+                  fact.specificity, fact.confidence, fact.source_sentence, fact.source_page)
+                 for fact in bfm.facts])
+
+
+def list_bfms(conn, report_id: int):
+    """Load the stored BFMs for one report (FR-13)."""
+    from .bfm import BehaviouralFactModel
+
+    rows = conn.execute("SELECT bfm_json FROM bfms WHERE report_id=? ORDER BY bfm_id",
+                        (report_id,)).fetchall()
+    return [BehaviouralFactModel.from_json(json.loads(row["bfm_json"])) for row in rows]
 
 
 def create_job(conn, filename: str) -> int:
